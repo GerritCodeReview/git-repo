@@ -14,6 +14,7 @@
 
 import collections
 import contextlib
+import errno
 import functools
 import http.cookiejar as cookielib
 import io
@@ -23,6 +24,7 @@ import netrc
 import optparse
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import sys
@@ -338,6 +340,67 @@ def _UnfetchedSubmoduleGitdirPrefixes(
             for sub in ("modules", "subprojects"):
                 prefixes.append(os.path.join(parent_gitdir, sub) + os.sep)
     return tuple(prefixes)
+
+
+def _WriteFileAtomically(path: str, write_fn) -> None:
+    """Write |path| via a sibling temporary file and atomic rename.
+
+    If writing fails or the process is interrupted mid-write, any existing
+    file at |path| remains intact instead of being truncated in place.
+    """
+    abs_path = os.path.abspath(path)
+    parent_dir = os.path.dirname(abs_path)
+    basename = os.path.basename(abs_path)
+    existing_mode = None
+    if hasattr(os, "fchmod") and not platform_utils.isWindows():
+        with contextlib.suppress(OSError):
+            existing_mode = os.stat(abs_path).st_mode & 0o777
+
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    create_mode = (
+        (existing_mode | 0o200) if existing_mode is not None else 0o666
+    )
+
+    tmp_path = None
+    fd = -1
+    try:
+        for _ in range(20):
+            candidate = os.path.join(
+                parent_dir, f".{basename}.{secrets.token_hex(8)}.tmp"
+            )
+            try:
+                fd = os.open(candidate, flags, create_mode)
+                tmp_path = candidate
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise FileExistsError(
+                errno.EEXIST,
+                "No usable temporary file name found",
+                parent_dir,
+            )
+
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            fd = -1
+            write_fn(fp)
+            fp.flush()
+            if existing_mode is not None:
+                with contextlib.suppress(OSError):
+                    os.fchmod(fp.fileno(), existing_mode)
+        os.replace(tmp_path, abs_path)
+        tmp_path = None
+    finally:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                platform_utils.remove(tmp_path, missing_ok=True)
 
 
 def _chunksize(projects: int, jobs: int) -> int:
@@ -1557,10 +1620,12 @@ later is required to fix a server side protocol bug.
         proc_res = True
         try:
             for projects in _SafeCheckoutOrder(all_projects):
+                if not projects:
+                    continue
                 projects.sort(key=self._checkout_times.Get, reverse=True)
                 with self.ParallelContext():
                     self.get_parallel_context()["projects"] = projects
-                    proc_res = self.ExecuteInParallel(
+                    level_res = self.ExecuteInParallel(
                         opt.jobs_checkout,
                         functools.partial(
                             self._CheckoutOne,
@@ -1580,6 +1645,9 @@ later is required to fix a server side protocol bug.
                         # job in their chunk queue.
                         chunksize=1,
                     )
+                    proc_res = proc_res and level_res
+                    if not level_res and opt.fail_fast:
+                        break
         finally:
             self._checkout_times.Save()
             self._local_sync_state.Save()
@@ -2008,7 +2076,7 @@ later is required to fix a server side protocol bug.
         delete_errors: List[DeleteWorktreeError] = []
 
         if os.path.exists(file_path):
-            with open(file_path) as fd:
+            with open(file_path, encoding="utf-8") as fd:
                 old_project_paths = fd.read().split("\n")
             # In reversed order, so subfolders are deleted before parent folder.
             obsolete_paths = sorted(
@@ -2082,9 +2150,10 @@ later is required to fix a server side protocol bug.
                                 skip_paths.add(path)
                             delete_errors.append(e)
 
-        with open(file_path, "w") as fd:
-            fd.write("\n".join(sorted(new_project_paths)))
-            fd.write("\n")
+        _WriteFileAtomically(
+            file_path,
+            lambda fd: fd.write("\n".join(sorted(new_project_paths)) + "\n"),
+        )
         if len(delete_errors) == 1:
             raise delete_errors[0]
         if delete_errors:
@@ -2164,8 +2233,9 @@ later is required to fix a server side protocol bug.
 
         # Create copy-link-files.json, save dest path of "copyfile" and
         # "linkfile".
-        with open(copylinkfile_path, "w", encoding="utf-8") as fp:
-            json.dump(new_paths, fp)
+        _WriteFileAtomically(
+            copylinkfile_path, lambda fp: json.dump(new_paths, fp)
+        )
 
         # Retry linkfile/copyfile creation for all projects.  In
         # interleaved sync mode, _CopyAndLinkFiles runs before this
@@ -3882,7 +3952,7 @@ class _SyncTimes:
     def _Load(self):
         if self._saved is None:
             try:
-                with open(self._path) as f:
+                with open(self._path, encoding="utf-8") as f:
                     self._saved = json.load(f)
             except (OSError, ValueError):
                 platform_utils.remove(self._path, missing_ok=True)
@@ -3900,10 +3970,11 @@ class _SyncTimes:
             self._saved[name] = (self._ALPHA * t) + ((1 - self._ALPHA) * old)
 
         try:
-            with open(self._path, "w") as f:
-                json.dump(self._saved, f, indent=2)
+            _WriteFileAtomically(
+                self._path, lambda f: json.dump(self._saved, f, indent=2)
+            )
         except (OSError, TypeError):
-            platform_utils.remove(self._path, missing_ok=True)
+            pass
 
 
 class LocalSyncState:
@@ -3947,7 +4018,7 @@ class LocalSyncState:
     def _Load(self):
         if self._state is None:
             try:
-                with open(self._path) as f:
+                with open(self._path, encoding="utf-8") as f:
                     self._state = json.load(f)
             except (OSError, ValueError):
                 platform_utils.remove(self._path, missing_ok=True)
@@ -3957,10 +4028,11 @@ class LocalSyncState:
         if not self._state:
             return
         try:
-            with open(self._path, "w") as f:
-                json.dump(self._state, f, indent=2)
+            _WriteFileAtomically(
+                self._path, lambda f: json.dump(self._state, f, indent=2)
+            )
         except (OSError, TypeError):
-            platform_utils.remove(self._path, missing_ok=True)
+            pass
 
     def PruneRemovedProjects(self):
         """Remove entries don't exist on disk and save."""
