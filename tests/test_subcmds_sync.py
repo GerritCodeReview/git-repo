@@ -32,6 +32,7 @@ from typing import (
     List,
     Optional,
     Set,
+    TextIO,
     Tuple,
     Type,
 )
@@ -48,6 +49,7 @@ import git_command
 import git_config
 import git_superproject
 import manifest_xml
+import platform_utils
 import progress
 from project import SyncNetworkHalfResult
 from subcmds import sync
@@ -1216,6 +1218,166 @@ class LocalSyncState(unittest.TestCase):
         self.state = self._new_state()
         self.assertIsNone(self.state.GetFetchTime(projB))
         self.assertEqual(self.state.GetFetchTime(projA), 5)
+
+    def test_save_failure_preserves_previous_file(self) -> None:
+        """A failed Save() leaves the previous valid state file intact."""
+        projA = FakeProject("projA")
+        self.state.SetFetchTime(projA)
+        self.state.SetCheckoutTime(projA)
+        self.state.Save()
+
+        projB = FakeProject("projB")
+        self.state.SetFetchTime(projB)
+        with mock.patch("json.dump", side_effect=OSError("disk full")):
+            self.state.Save()
+
+        self.assertEqual(
+            os.listdir(self.repodir), [".repo_localsyncstate.json"]
+        )
+        reloaded = self._new_state()
+        self.assertEqual(reloaded.GetFetchTime(projA), self._TIME)
+        self.assertEqual(reloaded.GetCheckoutTime(projA), self._TIME)
+        self.assertIsNone(reloaded.GetFetchTime(projB))
+
+
+class WriteFileAtomicallyTest(unittest.TestCase):
+    """Tests for _WriteFileAtomically and UTF-8 project.list round-trips."""
+
+    def test_permissions_umask_and_preserve_existing(self) -> None:
+        """New files respect umask and existing files preserve their mode."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            baseline = os.path.join(tmpdir, "baseline.txt")
+            with open(baseline, "w", encoding="utf-8") as fp:
+                fp.write("base\n")
+
+            target = os.path.join(tmpdir, "target.txt")
+            sync._WriteFileAtomically(target, lambda fp: fp.write("first\n"))
+            with open(target, encoding="utf-8") as fp:
+                self.assertEqual(fp.read(), "first\n")
+
+            if not platform_utils.isWindows():
+                expected_default = os.stat(baseline).st_mode & 0o777
+                self.assertEqual(
+                    os.stat(target).st_mode & 0o777, expected_default
+                )
+
+                for mode in (0o640, 0o664, 0o600):
+                    os.chmod(target, mode)
+                    sync._WriteFileAtomically(
+                        target, lambda fp, m=mode: fp.write(f"mode-{m:o}\n")
+                    )
+                    self.assertEqual(os.stat(target).st_mode & 0o777, mode)
+
+    def test_cleanup_oserror_does_not_mask_interrupt(self) -> None:
+        """An OSError removing the temp file does not mask KeyboardInterrupt."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = os.path.join(tmpdir, "target.txt")
+
+            def interrupt(_fp: TextIO) -> None:
+                raise KeyboardInterrupt()
+
+            with mock.patch.object(
+                sync.platform_utils,
+                "remove",
+                side_effect=PermissionError("cleanup failed"),
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    sync._WriteFileAtomically(target, interrupt)
+
+    def test_update_project_list_reads_utf8(self) -> None:
+        """UpdateProjectList reads project.list explicitly as UTF-8."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cmd, opt, manifest, project_list = _setup_update_project_list_cmd(
+                Path(tmpdir)
+            )
+            non_ascii = "caf\u00e9/proj"
+            project_list.write_text(f"{non_ascii}\n", encoding="utf-8")
+
+            seen_encodings = []
+            real_open = builtins.open
+
+            def tracking_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+                if isinstance(file, (str, bytes, os.PathLike)) and os.fspath(
+                    file
+                ) == str(project_list):
+                    seen_encodings.append(kwargs.get("encoding"))
+                return real_open(file, *args, **kwargs)
+
+            with mock.patch.object(
+                cmd, "GetProjects", return_value=[FakeProject(non_ascii)]
+            ):
+                with mock.patch("builtins.open", side_effect=tracking_open):
+                    cmd.UpdateProjectList(opt, manifest)
+
+            self.assertEqual(seen_encodings, ["utf-8"])
+            self.assertEqual(
+                project_list.read_text(encoding="utf-8"), f"{non_ascii}\n"
+            )
+
+
+class PhasedCheckoutTest(unittest.TestCase):
+    """Tests for Sync._Checkout."""
+
+    def setUp(self) -> None:
+        self.cmd = sync.Sync()
+        self.cmd._local_sync_state = mock.Mock()
+        self.cmd._checkout_times = mock.Mock()
+        self.cmd._checkout_times.Get.return_value = 0
+        self.cmd.event_log = mock.Mock()
+        self.opt, _ = self.cmd.OptionParser.parse_args(["--fail-fast", "-j1"])
+        self.opt.quiet = True
+        self.opt.verbose = False
+
+    def test_fail_fast_stops_subsequent_nested_levels(self) -> None:
+        """With --fail-fast, a parent failure skips nested child levels."""
+        parent = FakeProject("foo")
+        child = FakeProject("foo/bar")
+        levels_run = []
+
+        def fake_exec(
+            jobs: int,
+            func: Any,
+            items: Any,
+            callback: Any = None,
+            output: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            projects = self.cmd.get_parallel_context()["projects"]
+            levels_run.append([p.relpath for p in projects])
+            if projects[0].relpath == "foo":
+                res = [
+                    sync._CheckoutOneResult(
+                        False, [error.GitError("parent failed")], 0, 1.0, 2.0
+                    )
+                ]
+            else:
+                res = [sync._CheckoutOneResult(True, [], 0, 2.0, 3.0)]
+            return callback(None, output, res)
+
+        err_results = []
+        checkout_errors = []
+        with mock.patch.object(
+            self.cmd, "ExecuteInParallel", side_effect=fake_exec
+        ):
+            ok = self.cmd._Checkout(
+                [parent, child], self.opt, err_results, checkout_errors
+            )
+
+        self.assertFalse(ok)
+        self.assertEqual(levels_run, [["foo"]])
+        self.assertEqual(err_results, ["foo"])
+        self.cmd._local_sync_state.Save.assert_called_once()
+
+    def test_saves_local_sync_state_on_interrupt(self) -> None:
+        """An interrupt mid-checkout still persists LocalSyncState."""
+        parent = FakeProject("foo")
+        with mock.patch.object(
+            self.cmd, "ExecuteInParallel", side_effect=KeyboardInterrupt
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                self.cmd._Checkout([parent], self.opt, [], [])
+
+        self.cmd._local_sync_state.Save.assert_called_once()
 
 
 class FakeProject:
