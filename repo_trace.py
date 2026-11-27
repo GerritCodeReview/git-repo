@@ -36,6 +36,7 @@ REPO_TRACE = "REPO_TRACE"
 _TRACE = os.environ.get(REPO_TRACE) != "0"
 _TRACE_TO_STDERR = False
 _TRACE_FILE = None
+_FAILED_TRACE_FILE = None
 _TRACE_FILE_NAME = "TRACE_FILE"
 _MAX_SIZE = 70  # in MiB
 _NEW_COMMAND_SEP = "+++++++++++++++NEW COMMAND+++++++++++++++++++"
@@ -67,6 +68,20 @@ def _SetTraceFile(quiet):
     """Sets the trace file location."""
     global _TRACE_FILE
     _TRACE_FILE = _GetTraceFile(quiet)
+
+
+def _WriteTrace(msg: str) -> None:
+    """Append a trace message to _TRACE_FILE, ignoring unwritable paths."""
+    global _FAILED_TRACE_FILE
+    if _TRACE_FILE and _FAILED_TRACE_FILE != _TRACE_FILE:
+        try:
+            with open(_TRACE_FILE, "a") as f:
+                print(msg, file=f)
+        except OSError:
+            _FAILED_TRACE_FILE = _TRACE_FILE
+
+    if _TRACE_TO_STDERR:
+        print(msg, file=sys.stderr)
 
 
 class Trace(contextlib.ContextDecorator):
@@ -103,12 +118,7 @@ class Trace(contextlib.ContextDecorator):
         print_msg = (
             f"PID: {os.getpid()} START: {self._time()} :{self._trace_msg}\n"
         )
-
-        with open(_TRACE_FILE, "a") as f:
-            print(print_msg, file=f)
-
-        if _TRACE_TO_STDERR:
-            print(print_msg, file=sys.stderr)
+        _WriteTrace(print_msg)
 
         return self
 
@@ -119,12 +129,7 @@ class Trace(contextlib.ContextDecorator):
         print_msg = (
             f"PID: {os.getpid()} END: {self._time()} :{self._trace_msg}\n"
         )
-
-        with open(_TRACE_FILE, "a") as f:
-            print(print_msg, file=f)
-
-        if _TRACE_TO_STDERR:
-            print(print_msg, file=sys.stderr)
+        _WriteTrace(print_msg)
 
         return False
 
@@ -141,12 +146,18 @@ def _GetTraceFile(quiet):
 
 def _ClearOldTraces():
     """Clear the oldest commands if trace file is too big."""
+    global _FAILED_TRACE_FILE
+    if not _TRACE_FILE or _FAILED_TRACE_FILE == _TRACE_FILE:
+        return
     try:
         with open(_TRACE_FILE, errors="ignore") as f:
             if os.path.getsize(f.name) / (1024 * 1024) <= _MAX_SIZE:
                 return
             trace_lines = f.readlines()
     except FileNotFoundError:
+        return
+    except OSError:
+        _FAILED_TRACE_FILE = _TRACE_FILE
         return
 
     while sum(len(x) for x in trace_lines) / (1024 * 1024) > _MAX_SIZE:
@@ -164,8 +175,18 @@ def _ClearOldTraces():
     # Write to a temporary file with a unique name in the same filesystem
     # before replacing the original trace file.
     temp_dir, temp_prefix = os.path.split(_TRACE_FILE)
-    with tempfile.NamedTemporaryFile(
-        "w", dir=temp_dir, prefix=temp_prefix, delete=False
-    ) as f:
-        f.writelines(trace_lines)
-    platform_utils.rename(f.name, _TRACE_FILE)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", dir=temp_dir, prefix=temp_prefix, delete=False
+        ) as f:
+            tmp_path = f.name
+            f.writelines(trace_lines)
+        platform_utils.rename(tmp_path, _TRACE_FILE)
+    except OSError:
+        _FAILED_TRACE_FILE = _TRACE_FILE
+        if tmp_path:
+            try:
+                platform_utils.remove(tmp_path, missing_ok=True)
+            except OSError:
+                pass
