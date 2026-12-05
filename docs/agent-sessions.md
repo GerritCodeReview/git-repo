@@ -43,7 +43,9 @@ agent session.  This is what changes:
 repo redraws no progress lines, moves no cursor and uses no color, unless
 `--color=always` or a color setting of `always` in the git config says
 otherwise.  This is what repo prints for everyone when its output is not a
-terminal or the terminal is a dumb one (`TERM=dumb`).
+terminal or the terminal is a dumb one (`TERM=dumb`).  Wherever repo redraws
+no lines, it also keeps the git that it runs from drawing progress as it
+fetches, pushes and checks files out.
 
 repo also runs git with `TERM=dumb`, so that git leaves out color and the
 escape sequences that erase lines, as it does on a dumb terminal.  git and the
