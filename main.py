@@ -31,6 +31,7 @@ import sys
 import textwrap
 import time
 from typing import Optional
+import urllib.parse
 import urllib.request
 
 import repo_logging
@@ -51,6 +52,7 @@ import event_log
 import git_command
 import git_config
 import git_trace2_event_log
+import interaction
 import manifest_xml
 import pager
 import repo_trace
@@ -289,7 +291,12 @@ class _Repo:
     def _autocorrect_command_name(
         self, name: str, config: git_config.RepoConfig
     ) -> Optional[str]:
-        """Autocorrect command name based on user's git config."""
+        """Autocorrect command name based on user's git config.
+
+        Raises:
+            NonInteractiveError: Raised instead of asking whether to run the
+                corrected command in an agent session.
+        """
 
         close_commands = difflib.get_close_matches(
             name, self.commands.keys(), n=5, cutoff=0.7
@@ -327,6 +334,12 @@ class _Repo:
         elif autocorrect == "never":
             return None
         elif autocorrect == "prompt":
+            similar = "command" if len(close_commands) == 1 else "commands"
+            interaction.require_person(
+                "no command was run",
+                hint=f"'{name}' is not a repo command.  Similar {similar}: "
+                f"{', '.join(close_commands)}.",
+            )
             logger.warning(
                 "You called a repo command named "
                 "'%s', which does not exist.",
@@ -719,6 +732,13 @@ def _AddPasswordFromUserInput(handler, msg, req):
     url = req.get_full_url()
     user, password = handler.passwd.find_user_password(None, url)
     if user is None:
+        # Name the server only: the rest of a URL is not for the output.
+        server = urllib.parse.urlsplit(url).hostname or "the server"
+        interaction.require_person(
+            f"it could not sign in to {server}",
+            hint="A user name and a password are for a person to type.  repo "
+            "also reads them from a netrc file.",
+        )
         print(msg)
         try:
             user = input("User: ")

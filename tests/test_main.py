@@ -17,10 +17,12 @@
 import builtins
 from pathlib import Path
 import time
+from typing import Optional
 from unittest import mock
 
 import pytest
 
+import error
 import event_log
 import main
 import manifest_xml
@@ -218,3 +220,104 @@ def test_run_long_gates_event_log_on_flag(
         assert repo._RunLong("sync", gopts, [], mock.MagicMock()) == 0
         assert cmd.event_log.enabled is expected
         assert bool(log_path and Path(log_path).exists()) is expected
+
+
+@pytest.mark.usefixtures("agent_session")
+@pytest.mark.parametrize(
+    "setting, name, similar",
+    (
+        ("prompt", "tart", "Similar command: start."),
+        # With more than one similar command, repo always asks.
+        ("10", "snart", "Similar commands: start, smart."),
+    ),
+)
+def test_autocorrect_prompt_in_agent_session(
+    capsys: pytest.CaptureFixture,
+    repo: main._Repo,
+    mock_config: mock.MagicMock,
+    setting: str,
+    name: str,
+    similar: str,
+) -> None:
+    """Nobody is asked whether to run a similar command in an agent session."""
+    mock_config.GetString.return_value = setting
+
+    with mock.patch.object(builtins, "input") as mock_input:
+        with pytest.raises(error.NonInteractiveError):
+            repo._autocorrect_command_name(name, mock_config)
+
+    mock_input.assert_not_called()
+    assert capsys.readouterr().err == (
+        "error: repo does not ask questions in an agent session, so no "
+        "command was run.\n"
+        f"hint: '{name}' is not a repo command.  {similar}\n"
+    )
+
+
+@pytest.mark.usefixtures("agent_session")
+@pytest.mark.parametrize(
+    "setting, expected", (("immediate", "start"), ("show", None))
+)
+def test_autocorrect_no_prompt_in_agent_session(
+    repo: main._Repo,
+    mock_config: mock.MagicMock,
+    setting: str,
+    expected: Optional[str],
+) -> None:
+    """The settings that ask nothing work in an agent session as anywhere."""
+    mock_config.GetString.return_value = setting
+
+    assert repo._autocorrect_command_name("tart", mock_config) == expected
+
+
+@pytest.mark.parametrize(
+    "agent, known_user, asks, stops",
+    (
+        (False, None, True, False),
+        (False, "user", False, False),
+        (True, None, False, True),
+        # What a netrc file has needs no person.
+        (True, "user", False, False),
+    ),
+)
+def test_add_password_from_user_input(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    agent: bool,
+    known_user: Optional[str],
+    asks: bool,
+    stops: bool,
+) -> None:
+    """Only a person is asked for a user name & a password."""
+    if agent:
+        monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
+    handler = mock.Mock()
+    handler.passwd.find_user_password.return_value = (known_user, "secret")
+    req = mock.Mock()
+    req.get_full_url.return_value = "https://user:pw@example.com/a?token=1"
+
+    with mock.patch.object(
+        builtins, "input", return_value="typed"
+    ) as mock_input, mock.patch.object(
+        main.getpass, "getpass", return_value="typed"
+    ) as mock_getpass:
+        if stops:
+            with pytest.raises(error.NonInteractiveError):
+                main._AddPasswordFromUserInput(handler, "Unauthorized", req)
+        else:
+            main._AddPasswordFromUserInput(handler, "Unauthorized", req)
+
+    assert mock_input.called == asks
+    assert mock_getpass.called == asks
+    assert handler.passwd.add_password.called == asks
+    captured = capsys.readouterr()
+    # What the server said comes with the questions only.
+    assert captured.out == ("Unauthorized\n" if asks else "")
+    assert captured.err == (
+        "error: repo does not ask questions in an agent session, so it could "
+        "not sign in to example.com.\n"
+        "hint: A user name and a password are for a person to type.  repo "
+        "also reads them from a netrc file.\n"
+        if stops
+        else ""
+    )

@@ -14,8 +14,11 @@
 
 """E2E tests for how repo adapts to where it runs & to who runs it."""
 
+import contextlib
+import http.server
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Tuple
+import threading
+from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 import harness
 import pytest
@@ -92,8 +95,11 @@ WHERE = [
 ]
 
 
-def _where(*expectations: str) -> List[Any]:
-    """Return pytest params of (tty, env, *`expectations`) for all of WHERE."""
+def _where(*expectations: str, agents_only: bool = False) -> List[Any]:
+    """Return pytest params of (tty, env, *`expectations`) for all of WHERE.
+
+    With `agents_only`, that is all of the agent sessions in WHERE.
+    """
     return [
         pytest.param(
             where.tty,
@@ -103,6 +109,7 @@ def _where(*expectations: str) -> List[Any]:
             marks=[needs_pty] if where.tty else [],
         )
         for where in WHERE
+        if where.agent or not agents_only
     ]
 
 
@@ -110,6 +117,7 @@ OUTPUTS = _where("redraws")
 PEOPLE = _where("person")
 QUESTIONS = _where("person", "agent")
 AGENTS = _where("agent")
+AGENT_SESSIONS = _where(agents_only=True)
 
 # What repo says wherever it does not ask a question in an agent session.
 NO_QUESTIONS = "repo does not ask questions in an agent session"
@@ -635,3 +643,182 @@ def test_upload_branches(
     assert "NonInteractiveError" not in result.output
     # The editor of the tests leaves the list as it is: all commented out.
     assert ("nothing uncommented for upload" in result.output) == (not agent)
+
+
+@pytest.mark.parametrize("tty,env,agent", AGENTS)
+def test_gc_confirmation(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    env: Dict[str, str],
+    agent: bool,
+) -> None:
+    """`repo gc` asks before it deletes, except in an agent session."""
+    host.create_repo("platform/foo", {"f": "foo"})
+    host.create_repo("platform/bar", {"f": "bar"})
+    foo = '<project name="platform/foo" path="foo" />'
+    bar = '<project name="platform/bar" path="bar" />'
+    host.create_manifest(harness.manifest_xml(foo, bar))
+    client.init(host.manifest_url)
+    client.sync()
+    # Leave the git data of a project behind for `repo gc` to find.
+    host.update_manifest(harness.manifest_xml(foo))
+    client.sync()
+    unused = client.repodir / "project-objects" / "platform" / "bar.git"
+    assert unused.exists()
+    client.env.update(env)
+
+    result = client.run("gc", check=False, tty=tty, stdin="n\n")
+
+    assert result.returncode == 1
+    # What would be deleted, and what that means, shows either way.
+    assert str(unused) in result.stdout
+    assert "will be destroyed!" in result.stdout
+    assert ("Proceed? [y/N] " in result.output) == (not agent)
+    stop = (
+        f"error: {NO_QUESTIONS}, so nothing was deleted.\n"
+        "hint: To delete these projects, pass --yes.\n"
+    )
+    assert (stop in result.output) == agent
+    assert tty or stop not in result.stdout
+    assert "NonInteractiveError" not in result.output
+    assert unused.exists()
+
+    # A dry run deletes nothing, so it has nothing to ask anyone.
+    result = client.run("gc", "--dry-run", tty=tty)
+    assert f"Would have deleted {unused}\n" in result.stdout
+    assert NO_QUESTIONS not in result.output
+    assert unused.exists()
+
+    # An option means the same thing to everyone.
+    result = client.run("gc", "--yes", tty=tty)
+    assert NO_QUESTIONS not in result.output
+    assert not unused.exists()
+
+
+@pytest.mark.parametrize("tty,env,agent", AGENTS)
+def test_mistyped_command(
+    client: harness.RepoClient,
+    host: harness.GitHost,
+    tty: bool,
+    env: Dict[str, str],
+    agent: bool,
+) -> None:
+    """repo asks whether to run a similar command, except in agent sessions."""
+    host.create_manifest(harness.manifest_xml())
+    client.init(host.manifest_url)
+    client.env.update(env)
+
+    # More than one command is close to this, so repo asks.
+    result = client.run("statu", check=False, tty=tty, stdin="n\n")
+
+    assert result.returncode == 1
+    assert ("Run 'status' instead [y/N]? " in result.output) == (not agent)
+    stop = (
+        f"error: {NO_QUESTIONS}, so no command was run.\n"
+        "hint: 'statu' is not a repo command.  Similar commands: status, "
+    )
+    assert (stop in result.output) == agent
+    assert tty or stop not in result.stdout
+    assert "NonInteractiveError" not in result.output
+
+
+@pytest.mark.parametrize("tty,env,agent", AGENTS)
+@pytest.mark.parametrize(
+    "args,stdin,consequence,hint",
+    [
+        pytest.param(
+            ["stage", "--interactive"],
+            "q\n",
+            "nothing was staged",
+            "--interactive takes a person.  Stage files with `git add` in "
+            "the projects instead.",
+            id="stage",
+        ),
+        pytest.param(
+            # The change in the project is not committed.
+            ["rebase", "--interactive", "--auto-stash"],
+            None,
+            "nothing was rebased",
+            "--interactive opens an editor, which takes a person.  Leave it "
+            "out to rebase without one.",
+            id="rebase",
+        ),
+    ],
+)
+def test_interactive_option(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    env: Dict[str, str],
+    agent: bool,
+    args: List[str],
+    stdin: Optional[str],
+    consequence: str,
+    hint: str,
+) -> None:
+    """An option that asks for an interactive session takes a person."""
+    _checkout_with_change(host, client)
+    client.run("start", "topic", "foo")
+    client.env.update(env)
+
+    result = client.run(*args, "foo", check=False, tty=tty, stdin=stdin)
+
+    stop = f"error: {NO_QUESTIONS}, so {consequence}.\nhint: {hint}\n"
+    assert (stop in result.output) == agent
+    assert tty or stop not in result.stdout
+    assert "NonInteractiveError" not in result.output
+    assert result.returncode == (1 if agent else 0)
+
+
+class _SignInHandler(http.server.BaseHTTPRequestHandler):
+    """Answers every request by asking for a user name & a password."""
+
+    def do_GET(self) -> None:
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="e2e"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Keep the requests out of the output of the tests."""
+
+
+@contextlib.contextmanager
+def _sign_in_server() -> Iterator[str]:
+    """Run a local HTTP server that wants a sign-in, and yield a URL on it."""
+    server = http.server.HTTPServer(("127.0.0.1", 0), _SignInHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/default.xml"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+@pytest.mark.parametrize("tty,env", AGENT_SESSIONS)
+def test_http_sign_in(
+    client: harness.RepoClient, tty: bool, env: Dict[str, str]
+) -> None:
+    """repo asks for no user name & password in an agent session.
+
+    Anywhere else it asks for the password at the terminal of whoever runs the
+    tests, whatever its input is, so this only runs agent sessions.
+    """
+    client.env.update(env)
+
+    with _sign_in_server() as url:
+        result = client.init(url, "--standalone-manifest", check=False, tty=tty)
+
+    assert result.returncode == 1
+    stop = (
+        f"error: {NO_QUESTIONS}, so it could not sign in to 127.0.0.1.\n"
+        "hint: A user name and a password are for a person to type.  repo "
+        "also reads them from a netrc file.\n"
+    )
+    assert stop in result.output
+    assert tty or stop not in result.stdout
+    assert "NonInteractiveError" not in result.output
+    assert "User: " not in result.output

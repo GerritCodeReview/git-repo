@@ -90,6 +90,11 @@ session gets them with and without one.
 | `repo upload`             | Upload these commits?    | Stops               |
 | `repo upload`             | This many commits?       | Stops               |
 | `repo upload`             | Which branches? (editor) | Stops               |
+| `repo gc`                 | Delete these projects?   | Stops               |
+| `repo rebase -i`          | Which commits? (editor)  | Stops               |
+| `repo stage -i`           | Which files?             | Stops               |
+| A mistyped command        | Run a similar command?   | Stops               |
+| Any, over HTTP            | User name and password?  | Stops               |
 
 [Hooks] are scripts from the manifest, which repo only runs with approval.  In
 an agent session that takes `--verify`, or an approval that a person gave
@@ -101,6 +106,12 @@ that is unusually many commits.  `--yes` then uploads without either question,
 as it does for everyone.  With several branches to pick from, it also takes
 `--current-branch` or `--branch`, so that repo needs no editor to pick them in;
 name the projects too, unless all of the ones listed are to go.
+
+`repo gc --yes` deletes without the confirmation.  repo asks whether to run a
+similar command when more than one is close to a mistyped one, or when
+`help.autocorrect` in the git config is `prompt`.  It asks for a user name and
+a password when a server wants them over HTTP and they are not in a netrc
+file.
 
 
 [Hooks]: ./repo-hooks.md
