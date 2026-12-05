@@ -27,6 +27,7 @@ from unittest import mock
 
 import pytest
 
+import git_command
 import git_trace2_event_log
 import platform_utils
 
@@ -486,3 +487,47 @@ class TestEventLogVerbose:
                 "git trace2 logging failed: FileExistsError"
                 in mock_stderr.getvalue()
             )
+
+
+@pytest.mark.parametrize(
+    "names, expected",
+    (
+        ([], {}),
+        (["REPO_TEST_UNSET"], {}),
+        (["REPO_TEST_EMPTY"], {}),
+        (
+            ["REPO_TEST_ONE", "REPO_TEST_UNSET", "REPO_TEST_TWO"],
+            {"REPO_TEST_ONE": "1", "REPO_TEST_TWO": "two words"},
+        ),
+    ),
+)
+def test_def_params_event_env(
+    monkeypatch: pytest.MonkeyPatch,
+    event_log: git_trace2_event_log.EventLog,
+    names: List[str],
+    expected: Dict[str, str],
+) -> None:
+    """Test 'def_params' event data has the env vars that git records, if set.
+
+    Expected event log:
+    <version event>
+    <def_param event> for each of them
+    """
+    monkeypatch.setenv("REPO_TEST_ONE", "1")
+    monkeypatch.setenv("REPO_TEST_TWO", "two words")
+    monkeypatch.setenv("REPO_TEST_EMPTY", "")
+    monkeypatch.delenv("REPO_TEST_UNSET", raising=False)
+
+    with mock.patch.object(git_command, "GetTrace2EnvVars", return_value=names):
+        event_log.DefParamEnvEvents()
+
+    with tempfile.TemporaryDirectory(prefix="event_log_tests") as tempdir:
+        log_path = event_log.Write(path=tempdir)
+        log_data = read_log(log_path)
+
+    verify_common_keys(log_data[0], expected_event_name="version")
+    for event in log_data[1:]:
+        verify_common_keys(event, expected_event_name="def_param")
+    logged = {event["param"]: event["value"] for event in log_data[1:]}
+    assert logged == expected
+    assert len(log_data) == 1 + len(expected)

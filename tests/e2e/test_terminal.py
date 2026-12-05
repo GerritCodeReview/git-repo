@@ -16,6 +16,7 @@
 
 import contextlib
 import http.server
+import json
 from pathlib import Path
 import threading
 from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
@@ -853,3 +854,59 @@ def test_http_sign_in(
     assert tty or stop not in result.stdout
     assert "NonInteractiveError" not in result.output
     assert "User: " not in result.output
+
+
+@pytest.mark.parametrize(
+    "args, logged",
+    (
+        pytest.param(["rebase", "--interactive"], True, id="command"),
+        # repo logs the commands that it starts, and none starts here.
+        pytest.param(["statu"], False, id="mistyped-command"),
+    ),
+)
+def test_trace2_log(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tmp_path: Path,
+    args: List[str],
+    logged: bool,
+) -> None:
+    """The trace2 log of a command has what tells agent sessions apart.
+
+    That is the environment variables that git is set to log, which can say
+    who ran a command, and the one error name of all the stops at a question.
+    """
+    host.create_manifest(harness.manifest_xml())
+    client.init(host.manifest_url)
+    harness.run_git(
+        "config",
+        "--file",
+        _user_config(client),
+        "trace2.envVars",
+        "AI_AGENT,REPO_TEST_EMPTY,REPO_TEST_UNSET",
+    )
+    client.env["AI_AGENT"] = "some-agent"
+    client.env["REPO_TEST_EMPTY"] = ""
+    logs = tmp_path / "trace2"
+    logs.mkdir()
+
+    result = client.run(f"--git-trace2-event-log={logs}", *args, check=False)
+
+    assert result.returncode == 1
+    assert f"error: {NO_QUESTIONS}, so " in result.stderr
+    events = [
+        json.loads(line)
+        for path in logs.iterdir()
+        for line in path.read_text().splitlines()
+    ]
+    assert bool(events) == logged
+    params = {
+        x["param"]: x["value"] for x in events if x["event"] == "def_param"
+    }
+    assert params.get("AI_AGENT") == ("some-agent" if logged else None)
+    assert "REPO_TEST_EMPTY" not in params
+    assert "REPO_TEST_UNSET" not in params
+    errors = [x["msg"] for x in events if x["event"] == "error"]
+    assert errors == (
+        ["RepoErrorEvent:RepoExitError:NonInteractiveError"] if logged else []
+    )

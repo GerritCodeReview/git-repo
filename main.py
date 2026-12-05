@@ -613,6 +613,7 @@ class _Repo:
             git_trace2_event_log.DefParamRepoEvents(
                 cmd.manifest.manifestProject.config.DumpConfigDict()
             )
+            git_trace2_event_log.DefParamEnvEvents()
             git_trace2_event_log.ExitEvent(result)
 
             if gopts.event_log:

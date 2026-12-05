@@ -255,8 +255,8 @@ class BaseEventLog:
     def Write(self, path=None):
         """Writes the log out to a file or socket.
 
-        Log is only written if 'path' or 'git config --get trace2.eventtarget'
-        provide a valid path (or socket) to write logs to.
+        Log is only written if 'path' or the 'trace2.eventtarget' setting of
+        git provides a valid path (or socket) to write logs to.
 
         Logging filename format follows the git trace2 style of being a unique
         (exclusive writable) file.
