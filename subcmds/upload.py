@@ -25,28 +25,31 @@ import error
 import git_refs
 import git_superproject
 import hooks
+import interaction
 from project import ReviewableBranch
 import repo_logging
 from subcmds import sync
+import wrapper
 
 
 _DEFAULT_UNUSUAL_COMMIT_THRESHOLD = 5
 logger = repo_logging.RepoLogger(__file__)
+
+# What comes of an upload that stops at a question in an agent session.
+_NOT_UPLOADED = "nothing was uploaded"
+
+# What to do about the warning for many commits in an agent session.
+_MANY_COMMITS_HINT = "If you do mean to upload this many commits, pass --yes."
 
 
 class UploadExitError(error.SilentRepoExitError):
     """Indicates that there is an upload command error requiring a sys exit."""
 
 
-def _VerifyPendingCommits(branches: List[ReviewableBranch]) -> bool:
-    """Perform basic safety checks on the given set of branches.
+def _WarnIfManyCommits(branches: List[ReviewableBranch]) -> bool:
+    """Warn if any of the given branches has a "large" number of commits.
 
-    Ensures that each branch does not have a "large" number of commits
-    and, if so, prompts the user to confirm they want to proceed with
-    the upload.
-
-    Returns true if all branches pass the safety check or the user
-    confirmed. Returns false if the upload should be aborted.
+    Returns true if it warned.
     """
 
     # Determine if any branch has a suspicious number of commits.
@@ -66,22 +69,44 @@ def _VerifyPendingCommits(branches: List[ReviewableBranch]) -> bool:
             many_commits = True
             break
 
-    # If any branch has many commits, prompt the user.
-    if many_commits:
-        if len(branches) > 1:
-            logger.warning(
-                "ATTENTION: One or more branches has an unusually high number "
-                "of commits."
-            )
-        else:
-            logger.warning(
-                "ATTENTION: You are uploading an unusually high number of "
-                "commits."
-            )
+    if not many_commits:
+        return False
+
+    # Keep what is on stdout so far ahead of the warning.
+    sys.stdout.flush()
+    if len(branches) > 1:
         logger.warning(
-            "YOU PROBABLY DO NOT MEAN TO DO THIS. (Did you rebase across "
-            "branches?)"
+            "ATTENTION: One or more branches has an unusually high number "
+            "of commits."
         )
+    else:
+        logger.warning(
+            "ATTENTION: You are uploading an unusually high number of "
+            "commits."
+        )
+    logger.warning(
+        "YOU PROBABLY DO NOT MEAN TO DO THIS. (Did you rebase across "
+        "branches?)"
+    )
+    return True
+
+
+def _VerifyPendingCommits(branches: List[ReviewableBranch]) -> bool:
+    """Perform basic safety checks on the given set of branches.
+
+    Ensures that each branch does not have a "large" number of commits
+    and, if so, prompts the user to confirm they want to proceed with
+    the upload.
+
+    Returns true if all branches pass the safety check or the user
+    confirmed. Returns false if the upload should be aborted.
+
+    Raises:
+        NonInteractiveError: Raised instead of prompting in an agent session.
+    """
+    # If any branch has many commits, prompt the user.
+    if _WarnIfManyCommits(branches):
+        interaction.require_person(_NOT_UPLOADED, hint=_MANY_COMMITS_HINT)
         answer = input(
             "If you are sure you intend to do this, type 'yes': "
         ).strip()
@@ -114,7 +139,8 @@ The '%prog' command is used to send changes to the Gerrit Code
 Review system.  It searches for topic branches in local projects
 that have not yet been published for review.  If multiple topic
 branches are found, '%prog' opens an editor to allow the user to
-select which branches to upload.
+select which branches to upload, unless --yes is passed with
+--current-branch or --branch.
 
 '%prog' searches for uploadable changes in all projects listed at
 the command line.  Projects can be specified either by name, or by
@@ -421,6 +447,18 @@ Gerrit Code Review:  https://www.gerritcodereview.com/
             for commit in commit_list:
                 print("         %s" % commit)
 
+            if not opt.yes and wrapper.Wrapper().is_agent_session():
+                # A person gets the warning about many commits after this
+                # question.  An agent session stops here, and --yes skips
+                # that warning, so give it now.
+                interaction.require_person(
+                    _NOT_UPLOADED,
+                    hint=(
+                        _MANY_COMMITS_HINT
+                        if _WarnIfManyCommits([branch])
+                        else "To upload, pass --yes."
+                    ),
+                )
             print("to %s (y/N)? " % remote.review, end="", flush=True)
             if opt.yes:
                 print("<--yes>")
@@ -453,12 +491,12 @@ Gerrit Code Review:  https://www.gerritcodereview.com/
         projects = {}
         branches = {}
 
-        script = []
-        script.append("# Uncomment the branches to upload:")
+        # What is ready for upload, for a person to pick from.
+        ready = []
         for project, avail in pending:
             project_path = project.RelPath(local=opt.this_manifest_only)
-            script.append("#")
-            script.append(f"# project {project_path}/:")
+            ready.append("")
+            ready.append(f"project {project_path}/:")
 
             b = {}
             for branch in avail:
@@ -469,28 +507,49 @@ Gerrit Code Review:  https://www.gerritcodereview.com/
                 commit_list = branch.commits
 
                 if b:
-                    script.append("#")
+                    ready.append("")
                 destination = (
                     opt.dest_branch
                     or project.dest_branch
                     or project.revisionExpr
                 )
-                script.append(
-                    "#  branch %s (%2d commit%s, %s) to remote branch %s:"
-                    % (
-                        name,
-                        len(commit_list),
-                        len(commit_list) != 1 and "s" or "",
-                        date,
-                        destination,
-                    )
+                plural = "" if len(commit_list) == 1 else "s"
+                ready.append(
+                    f" branch {name} ({len(commit_list):2d} commit{plural}, "
+                    f"{date}) to remote branch {destination}:"
                 )
                 for commit in commit_list:
-                    script.append("#         %s" % commit)
+                    ready.append(f"        {commit}")
                 b[name] = branch
 
             projects[project_path] = project
             branches[project_path] = b
+
+        if wrapper.Wrapper().is_agent_session():
+            # Nobody is there to pick in an editor.  Show what there is, as
+            # the options in the hint may upload more than the caller is
+            # after.  That goes for the warning about many commits too, which
+            # --yes skips.
+            print("Branches ready for upload:")
+            print("\n".join(ready))
+            if not opt.yes:
+                _WarnIfManyCommits(
+                    [
+                        x
+                        for by_name in branches.values()
+                        for x in by_name.values()
+                    ]
+                )
+            interaction.require_person(
+                _NOT_UPLOADED,
+                hint="More than one branch is ready, and picking from them "
+                "takes an editor.  To upload without one, pass --yes with "
+                "--current-branch or --branch=NAME, and the projects to "
+                "upload unless it is all of them.",
+            )
+
+        script = ["# Uncomment the branches to upload:"]
+        script += [f"# {x}" if x else "#" for x in ready]
         script.append("")
 
         script = editor.Editor.EditString("\n".join(script)).split("\n")
