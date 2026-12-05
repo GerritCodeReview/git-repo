@@ -1114,7 +1114,10 @@ class GitHost:
 
 
 def manifest_xml(
-    *elements: str, default: Optional[str] = None, fetch: str = ".."
+    *elements: str,
+    default: Optional[str] = None,
+    fetch: str = "..",
+    review: Optional[str] = None,
 ) -> str:
     """Build a manifest with an `origin` remote & a default element.
 
@@ -1123,14 +1126,17 @@ def manifest_xml(
         default: Attributes for the <default> element.
         fetch: The `fetch` attribute of the remote; the default resolves to
             the root of the host namespace for manifests served by `GitHost`.
+        review: The `review` attribute of the remote, if any: the URL of the
+            code review server that `repo upload` sends changes to.
     """
     if default is None:
         default = 'remote="origin" revision="main"'
     body = "".join(f"  {x}\n" for x in elements)
+    review_attr = "" if review is None else f' review="{review}"'
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         "<manifest>\n"
-        f'  <remote name="origin" fetch="{fetch}" />\n'
+        f'  <remote name="origin" fetch="{fetch}"{review_attr} />\n'
         f"  <default {default} />\n"
         f"{body}"
         "</manifest>\n"
