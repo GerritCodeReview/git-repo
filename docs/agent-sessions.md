@@ -1,9 +1,9 @@
 # repo and AI coding agents
 
 AI coding agents run repo the way people do, often on a terminal.  But nobody
-is there to read progress as it happens, and it gets in the way of the result
-that the agent is after.  So when an agent runs repo, repo adapts.  A command
-that an agent runs is said to be in an *agent session*.
+is there to quit a pager or to read progress as it happens, and progress gets
+in the way of the result that the agent is after.  So when an agent runs repo,
+repo adapts.  A command that an agent runs is said to be in an *agent session*.
 
 [TOC]
 
@@ -49,6 +49,12 @@ escape sequences that erase lines, as it does on a dumb terminal.  git and the
 programs that it starts, such as hooks, take the terminal for a dumb one in
 every other way too.  For one, git only starts an editor there if `GIT_EDITOR`,
 `core.editor` or `EDITOR` names it.
+
+### No pager
+
+repo starts no pager, as nobody is there to page through the output or to quit
+the pager.  That goes for `--paginate` too, as it does when stdin or stdout is
+not a terminal.
 
 
 [variable proposed for all agents]: https://github.com/agentsmd/agents.md/issues/136
