@@ -14,9 +14,13 @@
 
 """Unittests for the subcmds/gc.py module."""
 
+import builtins
 from pathlib import Path
+from typing import List, Optional
 import unittest
 from unittest import mock
+
+import pytest
 
 import manifest_xml
 from subcmds import gc
@@ -187,3 +191,57 @@ def test_gc_keep_manifest_projects_preserves_repack_targets() -> None:
     )
     delete.assert_called_once_with(["manifest_projects"], opt)
     repack.assert_called_once_with(["projA"], opt)
+
+
+@pytest.mark.parametrize(
+    "argv, answer, deletes",
+    (
+        ([], "y", True),
+        ([], "n", False),
+        ([], "", False),
+        (["--yes"], None, True),
+        (["-y"], None, True),
+        # Nothing is deleted, so there is nothing to confirm.
+        (["--dry-run"], None, False),
+        (["-n"], None, False),
+        (["--dry-run", "--yes"], None, False),
+    ),
+)
+def test_gc_delete_confirmation(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture,
+    argv: List[str],
+    answer: Optional[str],
+    deletes: bool,
+) -> None:
+    """gc asks before it deletes unused projects, unless told not to.
+
+    Args:
+        argv: The options of the command.
+        answer: What the person answers, or None if they are not to be asked.
+        deletes: Whether the projects are to be deleted.
+    """
+    orphan = tmp_path / "projects" / "orphan.git"
+    orphan.mkdir(parents=True)
+    cmd = gc.Gc(repodir=str(tmp_path))
+    opt, _ = cmd.OptionParser.parse_args(argv)
+    opt.quiet = True
+    asks = answer is not None
+
+    with mock.patch.object(
+        builtins, "input", return_value=answer
+    ) as mock_input, mock.patch.object(
+        gc.progress, "Progress"
+    ) as mock_progress:
+        ret = cmd.delete_unused_projects([], opt)
+
+    # Only a "no" is a failure.
+    assert ret == (0 if deletes or opt.dryrun else 1)
+    assert mock_input.called == asks
+    assert orphan.exists() != deletes
+    # A dry run does not look like a deletion.
+    assert mock_progress.called == deletes
+    out = capsys.readouterr().out
+    assert str(orphan) in out
+    assert ("will be destroyed!" in out) == asks
+    assert (f"Would have deleted {orphan}\n" in out) == opt.dryrun
