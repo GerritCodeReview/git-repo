@@ -178,22 +178,59 @@ class GitCommandStreamLogsTest(unittest.TestCase):
         self.assertEqual(cmd.stderr, logs)
 
 
+# What a person may have in their environment, for git to use.
+_PERSON_ENV = {
+    "TERM": "xterm",
+    "GIT_TERMINAL_PROMPT": "1",
+    "GIT_PAGER": "less",
+    "GIT_EDITOR": "vi",
+}
+
+
 @pytest.mark.parametrize(
-    "agent, term, expected",
+    "agent, disable_editor, expected",
     (
-        (False, "xterm", "xterm"),
-        (False, "dumb", "dumb"),
-        (True, "xterm", "dumb"),
+        (False, False, _PERSON_ENV),
+        (False, True, dict(_PERSON_ENV, GIT_EDITOR=":")),
+        # git must not redraw its output or wait for a person either.
+        (
+            True,
+            False,
+            {
+                "TERM": "dumb",
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_PAGER": "cat",
+                "GIT_EDITOR": "false",
+            },
+        ),
+        # A command that is to go on without an editor still does.
+        (
+            True,
+            True,
+            {
+                "TERM": "dumb",
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_PAGER": "cat",
+                "GIT_EDITOR": ":",
+            },
+        ),
     ),
 )
-def test_build_env_term(
-    monkeypatch: pytest.MonkeyPatch, agent: bool, term: str, expected: str
+def test_build_env_agent_session(
+    monkeypatch: pytest.MonkeyPatch,
+    agent: bool,
+    disable_editor: bool,
+    expected: Dict[str, str],
 ) -> None:
-    """In an agent session, git is told that the terminal is dumb."""
-    monkeypatch.setenv("TERM", term)
+    """In an agent session, git gets the settings for one."""
+    for name, value in _PERSON_ENV.items():
+        monkeypatch.setenv(name, value)
     if agent:
         monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
-    assert git_command._build_env()["TERM"] == expected
+
+    env = git_command._build_env(disable_editor=disable_editor)
+
+    assert {name: env[name] for name in _PERSON_ENV} == expected
 
 
 @pytest.mark.parametrize(
