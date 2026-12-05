@@ -14,12 +14,16 @@
 
 """Unittests for the hooks.py module."""
 
+import builtins
 import io
 from pathlib import Path
 import sys
+from typing import Optional, Type
+from unittest import mock
 
 import pytest
 
+import error
 import hooks
 
 
@@ -201,3 +205,225 @@ def test_from_subcmd_without_fix_option() -> None:
 
     hook = hooks.RepoHook.FromSubcmd(FakeManifest(), FakeOpt(), "post-sync")
     assert hook._fix is False
+
+
+def _unapproved_hook(
+    hook_type: str, approved: Optional[str] = None, **kwargs: bool
+) -> hooks.RepoHook:
+    """Return a hook that takes approval.
+
+    Args:
+        hook_type: The type of the hook.
+        approved: The manifest URL that a person approved hooks from before,
+            if any.  The hook is from another one.
+        kwargs: Other arguments for the hook.
+    """
+    project = mock.Mock(worktree="/hooks", enabled_repo_hooks=[hook_type])
+    project.config.GetString.return_value = approved
+    return hooks.RepoHook(
+        hook_type=hook_type,
+        hooks_project=project,
+        repo_topdir="/topdir",
+        manifest_url="https://example.com/manifest",
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize("tty", (True, False))
+@pytest.mark.parametrize(
+    "abort_if_user_denies, ignore_hooks, raises, stderr",
+    (
+        # A required hook, as for `repo upload`: stop, and name both options.
+        (
+            True,
+            False,
+            error.NonInteractiveError,
+            "error: repo does not ask questions in an agent session, so the "
+            "pre-upload hook from https://example.com/manifest was not "
+            "approved.\n"
+            "hint: Pass --verify to run the hook, or --no-verify to skip it.\n",
+        ),
+        # --ignore-hooks: as when a person says no, which Run() carries on
+        # from.
+        (True, True, error.HookError, ""),
+        # An optional hook, as for `repo sync`: skip it, and say so.
+        (
+            False,
+            False,
+            None,
+            "note: skipped the pre-upload hook from "
+            "https://example.com/manifest, because repo does not ask "
+            "questions in an agent session.\n",
+        ),
+    ),
+)
+def test_hook_approval_in_agent_session(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    tty: bool,
+    abort_if_user_denies: bool,
+    ignore_hooks: bool,
+    raises: Optional[Type[Exception]],
+    stderr: str,
+) -> None:
+    """Nobody is asked to approve a hook in an agent session, tty or not."""
+    monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
+    hook = _unapproved_hook(
+        "pre-upload",
+        abort_if_user_denies=abort_if_user_denies,
+        ignore_hooks=ignore_hooks,
+    )
+
+    with mock.patch.object(
+        sys.stdout, "isatty", return_value=tty
+    ), mock.patch.object(builtins, "input") as ask:
+        if raises:
+            with pytest.raises(raises):
+                hook._CheckForHookApproval()
+        else:
+            assert hook._CheckForHookApproval() is False
+
+    assert not ask.called
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", stderr)
+
+
+@pytest.mark.parametrize(
+    "approved, fix, hint",
+    (
+        (
+            None,
+            False,
+            "Pass --verify to run the hook, or --no-verify to skip it.",
+        ),
+        # --no-verify cannot go with --fix.
+        (None, True, "Pass --verify to run the hook."),
+        # A person approved hooks from another manifest before: say what
+        # changed, as the question to a person does.
+        (
+            "https://example.com/other",
+            False,
+            "Manifest URL has changed since pre-upload was allowed.  Pass "
+            "--verify to run the hook, or --no-verify to skip it.",
+        ),
+        (
+            "https://example.com/other",
+            True,
+            "Manifest URL has changed since pre-upload was allowed.  Pass "
+            "--verify to run the hook.",
+        ),
+    ),
+)
+def test_hook_approval_hint_in_agent_session(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    approved: Optional[str],
+    fix: bool,
+    hint: str,
+) -> None:
+    """The stop says why approval is due again & what goes with --fix."""
+    monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
+    hook = _unapproved_hook(
+        "pre-upload", approved=approved, abort_if_user_denies=True, fix=fix
+    )
+
+    with pytest.raises(error.NonInteractiveError):
+        hook._CheckForHookApproval()
+
+    assert capsys.readouterr().err == (
+        "error: repo does not ask questions in an agent session, so the "
+        "pre-upload hook from https://example.com/manifest was not "
+        f"approved.\nhint: {hint}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "tty, answer, abort_if_user_denies, approved",
+    (
+        (True, "yes", True, True),
+        (True, "no", True, None),
+        (True, "no", False, False),
+        # No terminal: nobody is asked.
+        (False, None, True, None),
+        (False, None, False, False),
+    ),
+)
+def test_hook_approval(
+    capsys: pytest.CaptureFixture,
+    tty: bool,
+    answer: Optional[str],
+    abort_if_user_denies: bool,
+    approved: Optional[bool],
+) -> None:
+    """Outside of an agent session, a person at the terminal is asked."""
+    hook = _unapproved_hook(
+        "pre-upload", abort_if_user_denies=abort_if_user_denies
+    )
+
+    with mock.patch.object(
+        sys.stdout, "isatty", return_value=tty
+    ), mock.patch.object(builtins, "input", return_value=answer) as ask:
+        if approved is None:
+            with pytest.raises(
+                error.HookError,
+                match="You must allow the pre-upload hook or use --no-verify.",
+            ):
+                hook._CheckForHookApproval()
+        else:
+            assert hook._CheckForHookApproval() is approved
+
+    assert ask.called == tty
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    "approved, expected",
+    (
+        # What a person approved before still holds ...
+        ("https://example.com/manifest", True),
+        # ... but not for hooks from somewhere else.
+        ("https://example.com/other", False),
+    ),
+)
+def test_hook_prior_approval_in_agent_session(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    approved: str,
+    expected: bool,
+) -> None:
+    """An agent session takes the approval that is there, and asks for none."""
+    monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
+    hook = _unapproved_hook("post-sync", approved=approved)
+
+    with mock.patch.object(builtins, "input") as ask:
+        assert hook._CheckForHookApproval() is expected
+
+    assert not ask.called
+    assert ("note: skipped the post-sync hook" in capsys.readouterr().err) == (
+        not expected
+    )
+
+
+@pytest.mark.parametrize("ignore_hooks", (False, True))
+def test_run_required_hook_in_agent_session(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    ignore_hooks: bool,
+) -> None:
+    """Without approval, Run() stops, or goes on without the hook if told to."""
+    monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
+    hook = _unapproved_hook(
+        "pre-upload", abort_if_user_denies=True, ignore_hooks=ignore_hooks
+    )
+
+    with mock.patch.object(hook, "_CheckHook"), mock.patch.object(
+        hook, "_ExecuteHook"
+    ) as execute:
+        if ignore_hooks:
+            assert hook.Run(project_list=[], worktree_list=[]) is True
+        else:
+            with pytest.raises(error.NonInteractiveError):
+                hook.Run(project_list=[], worktree_list=[])
+
+    execute.assert_not_called()
+    assert ("continuing anyways" in capsys.readouterr().err) == ignore_hooks
