@@ -16,10 +16,11 @@
 
 import io
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
-from typing import Dict, List
+from typing import Callable, Dict, Iterator, List, Optional
 import unittest
 from unittest import mock
 
@@ -565,3 +566,154 @@ class GitCommandErrorTest(unittest.TestCase):
             ).suggestion,
             "Are you running this repo command outside of a repo workspace?",
         )
+
+
+@pytest.fixture
+def trace2_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_home_dir: Path
+) -> Iterator[Callable[[str], int]]:
+    """Yield a function that sets the git config of the user for a test.
+
+    That is all the git config that there is for the test: the system & the
+    environment of whoever runs the tests may have trace2 settings as well.
+    """
+    for name in (
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_PARAMETERS",
+        # LUCI's git wrapper replaces HOME with this.
+        "INFRA_GIT_WRAPPER_HOME",
+        "XDG_CONFIG_HOME",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    git_command._GetTrace2Config.cache_clear()
+    yield (tmp_home_dir / ".gitconfig").write_text
+    git_command._GetTrace2Config.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "gitconfig, target, env_vars",
+    (
+        pytest.param("", None, [], id="none"),
+        pytest.param(
+            "[trace2]\n\tnormalTarget = /nowhere/normal\n",
+            None,
+            [],
+            id="other",
+        ),
+        pytest.param(
+            "[trace2]\n\teventTarget = /nowhere/logs\n",
+            "/nowhere/logs",
+            [],
+            id="target",
+        ),
+        pytest.param(
+            "[trace2]\n\teventTarget =\n\tenvVars =\n", None, [], id="empty"
+        ),
+        pytest.param(
+            "[trace2]\n\tenvVars = ONE\n", None, ["ONE"], id="env-vars"
+        ),
+        pytest.param(
+            "[trace2]\n\teventTarget = af_unix:/nowhere/a path\n"
+            "\tenvVars = ONE, TWO,,THREE ,\n",
+            "af_unix:/nowhere/a path",
+            ["ONE", "TWO", "THREE"],
+            id="both",
+        ),
+        # The last setting of a name counts.
+        pytest.param(
+            "[trace2]\n\teventTarget = /nowhere/first\n\tenvVars = ONE\n"
+            "[trace2]\n\teventTarget = /nowhere/last\n\tenvVars = TWO\n",
+            "/nowhere/last",
+            ["TWO"],
+            id="twice",
+        ),
+    ),
+)
+def test_trace2_config(
+    trace2_config: Callable[[str], int],
+    gitconfig: str,
+    target: Optional[str],
+    env_vars: List[str],
+) -> None:
+    """The trace2 settings that repo acts on come from the git config."""
+    trace2_config(gitconfig)
+
+    with mock.patch.object(
+        git_command, "GitCommand", wraps=git_command.GitCommand
+    ) as git:
+        assert git_command.GetEventTargetPath() == target
+        assert git_command.GetTrace2EnvVars() == env_vars
+
+    # One git process gets both settings.
+    assert git.call_count == 1
+
+
+@pytest.mark.usefixtures("trace2_config")
+@pytest.mark.parametrize(
+    "retval, stdout, target, is_error",
+    (
+        pytest.param(
+            0, "trace2.eventtarget\n/nowhere/logs\0", "/nowhere/logs", False
+        ),
+        # A setting without a value, which only the environment can pass on,
+        # counts like any other: the last one of a name does.
+        pytest.param(
+            0,
+            "trace2.eventtarget\n/nowhere/logs\0trace2.eventtarget\0",
+            None,
+            False,
+        ),
+        # What git config exits with if no setting matches.
+        pytest.param(1, "", None, False),
+        pytest.param(128, "", None, True),
+    ),
+    ids=("setting", "no-value", "no-settings", "failure"),
+)
+def test_trace2_config_git_result(
+    retval: int, stdout: str, target: Optional[str], is_error: bool
+) -> None:
+    """What git config prints & exits with decides the trace2 settings.
+
+    A git config that fails is an error, and one without settings is not.
+    """
+    with mock.patch.object(git_command, "GitCommand") as git, mock.patch.object(
+        git_command.logger, "error"
+    ) as log_error:
+        git.return_value.Wait.return_value = retval
+        git.return_value.stdout = stdout
+        git.return_value.stderr = "fatal: bad config"
+        assert git_command.GetEventTargetPath() == target
+        assert git_command.GetTrace2EnvVars() == []
+
+    assert log_error.call_count == int(is_error)
+
+
+@pytest.mark.parametrize(
+    "local_config",
+    (
+        "[trace2]\n\teventTarget = /nowhere/local\n\tenvVars = LOCAL\n",
+        "not a git config [\n",
+    ),
+    ids=("settings", "corrupt"),
+)
+def test_trace2_config_ignores_repository(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    trace2_config: Callable[[str], int],
+    local_config: str,
+) -> None:
+    """Like git, repo takes no trace2 settings from the repository it is in.
+
+    The files of a checkout are not to decide what gets logged, or where to.
+    """
+    trace2_config("[trace2]\n\teventTarget = /nowhere/user\n\tenvVars = USER\n")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    with open(tmp_path / ".git" / "config", "a") as f:
+        f.write(local_config)
+    monkeypatch.chdir(tmp_path)
+
+    assert git_command.GetEventTargetPath() == "/nowhere/user"
+    assert git_command.GetTrace2EnvVars() == ["USER"]
