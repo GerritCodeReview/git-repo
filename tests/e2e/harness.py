@@ -23,7 +23,9 @@ The harness has three parts:
   to create commits (including gitlinks for superprojects), branches, tags &
   bundles without needing a worktree.
 * `RepoClient`: runs a standalone copy of the `repo` launcher as a real
-  subprocess, the same way end users do, against the server.
+  subprocess, the same way end users do, against the server.  It can also run
+  it on a pseudo-terminal, for behavior that depends on one (prompts, progress,
+  color, the pager).
 
 The code under test (current checkout including uncommitted changes) is
 published on the server as the `git-repo` project by `publish_repo_source`, so
@@ -31,19 +33,24 @@ published on the server as the `git-repo` project by `publish_repo_source`, so
 """
 
 import contextlib
+import errno
 import functools
 import http.server
 import os
 from pathlib import Path
 import re
+import select
 import shutil
+import signal
 import socketserver
 import stat
+import struct
 import subprocess
 import sys
 import threading
 import time
 from typing import (
+    Any,
     Dict,
     Iterator,
     List,
@@ -57,6 +64,15 @@ from typing import (
 import urllib.parse
 
 
+try:
+    import fcntl
+    import termios
+except ImportError:
+    # Windows has neither of these, nor pseudo-terminals.
+    fcntl = None
+    termios = None
+
+
 ROOT_DIR = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT_DIR / "repo"
 
@@ -66,6 +82,17 @@ HOST_ENVIRON = dict(os.environ)
 
 # Every repo/git subprocess gets this timeout so a hang can't wedge the CQ.
 COMMAND_TIMEOUT = 300
+
+# Whether run_on_terminal() works on this platform.
+HAS_PTY = fcntl is not None and termios is not None
+
+# Size of the pseudo-terminals, as (rows, columns).  A new one is 0x0, which
+# breaks code that fits its output to the width.
+TERMINAL_SIZE = (24, 80)
+
+# How long run_on_terminal() keeps reading once the command has exited, if the
+# terminal is still open then.
+TERMINAL_DRAIN_TIMEOUT = 1
 
 # Name of the branch used for the published repo source.
 REPO_SOURCE_BRANCH = "main"
@@ -166,6 +193,17 @@ def clean_environ() -> Dict[str, str]:
             "pythonwarnings",
             # LUCI's git wrapper replaces HOME with this.
             "infra_git_wrapper_home",
+            # The size of the developer's terminal, for programs that format
+            # their output to fit (e.g. help text).
+            "columns",
+            "lines",
+            # What git & repo fall back to without GIT_PAGER & GIT_EDITOR,
+            # which are set below but which tests may change, and options for
+            # the default pager.
+            "pager",
+            "less",
+            "visual",
+            "editor",
             # Smart sync reads these (e.g. set by Android's envsetup/lunch).
             "sync_branch",
             "sync_target",
@@ -179,6 +217,11 @@ def clean_environ() -> Dict[str, str]:
     env["GIT_TERMINAL_PROMPT"] = "0"
     # Never launch an interactive editor (git & repo both honor this).
     env["GIT_EDITOR"] = ":"
+    # Nor a pager (ditto), which waits for keys when it runs on a terminal.
+    env["GIT_PAGER"] = "cat"
+    # The developer's terminal type must not decide what a command prints on
+    # the terminals that run_on_terminal() creates.
+    env["TERM"] = "xterm"
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     # Tests match on English git & repo output.
     env["LC_ALL"] = "C"
@@ -246,6 +289,174 @@ def run_git(
             f"{proc.stderr.decode('utf-8', 'replace')}"
         )
     return proc.stdout.decode("utf-8").rstrip("\r\n")
+
+
+def _kill_process_group(proc: subprocess.Popen) -> None:
+    """Kill `proc` & the rest of the process group it leads, and reap `proc`.
+
+    Does nothing once `proc` is reaped.
+    """
+    # A process that we have not reaped keeps its ID, so this cannot kill an
+    # unrelated process group that reused it.  The process itself may be done
+    # by now, but not the others in its group.
+    if proc.returncode is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            # No process is left to kill.  macOS says so with EPERM if the
+            # group only has processes that are done but not reaped, as its
+            # leader is here.
+            pass
+        proc.wait()
+
+
+def _has_exited(proc: subprocess.Popen) -> bool:
+    """Whether `proc` has exited.
+
+    This does not reap `proc` where the platform can tell without, so that
+    `_kill_process_group` can still kill what `proc` left running.
+    """
+    if proc.returncode is None and hasattr(os, "waitid"):
+        # WNOWAIT leaves the exit status of `proc` to be collected later.
+        options = os.WEXITED | os.WNOHANG | os.WNOWAIT
+        return os.waitid(os.P_PID, proc.pid, options) is not None
+    return proc.poll() is not None
+
+
+def _wait_for_exit(proc: subprocess.Popen, deadline: float) -> bool:
+    """Wait for `proc` to exit, like `_has_exited`; return whether it did.
+
+    Gives up at the `deadline` (a `time.monotonic()` value).
+    """
+    while not _has_exited(proc):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+def _use_terminal(
+    master: int, proc: subprocess.Popen, stdin: bytes, deadline: float
+) -> bytes:
+    """Type `stdin` into the terminal `master` & return what gets printed.
+
+    Returns when the terminal is closed, soon after `proc` exits, or at the
+    `deadline` (a `time.monotonic()` value), whichever comes first.  Once
+    `proc` exits, this kills what it left running in its process group.
+    """
+    os.set_blocking(master, False)
+    chunks = []
+    exited = False
+    while True:
+        if not exited and _has_exited(proc):
+            # What the command left running in its process group is not to
+            # outlive it.  Then read what the command printed last, but do
+            # not wait long for the terminal to close: a process that left
+            # the group, as a daemon does, can keep it open.
+            exited = True
+            _kill_process_group(proc)
+            stdin = b""
+            deadline = time.monotonic() + TERMINAL_DRAIN_TIMEOUT
+        timeout = deadline - time.monotonic()
+        if timeout <= 0:
+            return b"".join(chunks)
+        # Wake up regularly to notice that the command exited.
+        readable, writable, _ = select.select(
+            [master], [master] if stdin else [], [], min(timeout, 0.05)
+        )
+        if writable:
+            try:
+                stdin = stdin[os.write(master, stdin) :]
+            except BlockingIOError:
+                pass
+            except OSError as e:
+                if e.errno != errno.EIO:
+                    raise
+                # Nothing has the terminal open anymore to read the rest.
+                stdin = b""
+        if readable:
+            try:
+                chunk = os.read(master, 65536)
+            except BlockingIOError:
+                continue
+            except OSError as e:
+                # Linux reports EIO, not EOF, once nothing has the terminal
+                # open anymore.
+                if e.errno != errno.EIO:
+                    raise
+                chunk = b""
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
+
+
+def run_on_terminal(
+    argv: List[str],
+    cwd: Union[str, Path],
+    env: Mapping[str, str],
+    stdin: bytes = b"",
+) -> Tuple[int, bytes]:
+    """Run `argv` on a new pseudo-terminal; return its exit status & output.
+
+    The command's stdin, stdout & stderr are all the terminal, as when a person
+    runs it from a shell.  The output is thus both streams, in the order the
+    person would see them, with the CR LF line endings that terminals use.
+
+    `stdin` is what the person types.  It is not echoed.  End each line with a
+    newline, as the terminal only hands complete lines to the command.
+
+    The terminal is not the command's controlling terminal, so anything that
+    opens `/dev/tty` fails instead of reaching the developer's own terminal.
+
+    The command runs in a process group of its own.  What it leaves running
+    there is killed once it exits, where the platform can tell that it has
+    exited without reaping it (`os.waitid`).
+
+    Raises:
+        subprocess.TimeoutExpired: If the command is still running after
+            COMMAND_TIMEOUT, e.g. as it waits for input that `stdin` lacks.
+    """
+    if fcntl is None or termios is None:
+        raise AssertionError("this platform has no pseudo-terminals")
+    master, slave = os.openpty()
+    try:
+        try:
+            attrs = termios.tcgetattr(slave)
+            attrs[3] &= ~termios.ECHO
+            termios.tcsetattr(slave, termios.TCSANOW, attrs)
+            fcntl.ioctl(
+                slave,
+                termios.TIOCSWINSZ,
+                struct.pack("HHHH", *TERMINAL_SIZE, 0, 0),
+            )
+            proc = subprocess.Popen(
+                argv,
+                # See run_git for why this isn't a Path.
+                cwd=str(cwd),
+                env=env,
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                start_new_session=True,
+            )
+        finally:
+            os.close(slave)
+
+        deadline = time.monotonic() + COMMAND_TIMEOUT
+        try:
+            output = _use_terminal(master, proc, stdin, deadline)
+            # A command can close the terminal long before it exits.
+            if not _wait_for_exit(proc, deadline):
+                raise subprocess.TimeoutExpired(argv, COMMAND_TIMEOUT, output)
+        finally:
+            # Nothing that the command started in its process group outlives
+            # this call, and neither does the command: at a timeout, or on
+            # e.g. Ctrl-C, which does not reach the command by itself as it
+            # runs in a session of its own.
+            _kill_process_group(proc)
+        return proc.returncode, output
+    finally:
+        os.close(master)
 
 
 @functools.lru_cache(maxsize=None)
@@ -1062,37 +1273,76 @@ class RepoClient:
         """The .repo/ directory."""
         return self.top / ".repo"
 
-    def run(self, *args: str, check: bool = True) -> RepoResult:
+    def run(
+        self,
+        *args: str,
+        check: bool = True,
+        tty: bool = False,
+        stdin: Optional[str] = None,
+    ) -> RepoResult:
         """Run `repo <args>` and return the result.
 
         The command & its output are printed so pytest displays them if the
         test fails on a later assertion.
+
+        Args:
+            args: The repo command line.
+            check: Whether to raise if the command fails.
+            tty: Whether to run on a terminal (see `run_on_terminal`) instead
+                of with pipes.  The result then has the terminal's output as
+                `stdout`, and an empty `stderr`.
+            stdin: The command's input: typed into the terminal with `tty`,
+                else piped.  By default there is none.
 
         Raises:
             RepoCommandError: If `check` and the command failed.
         """
         argv = [sys.executable, str(self.launcher)] + list(args)
         cmd = f"repo {' '.join(args)}"
+        data = None if stdin is None else stdin.encode("utf-8")
         start = time.monotonic()
-        proc = subprocess.run(
-            argv,
-            # See run_git for why this isn't a Path.
-            cwd=str(self.top),
-            env=self.env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-            timeout=COMMAND_TIMEOUT,
-        )
+        try:
+            if tty:
+                returncode, stdout = run_on_terminal(
+                    argv, self.top, self.env, stdin=data or b""
+                )
+                stderr = b""
+            else:
+                # Python 3.6 rejects `input` along with `stdin`, even if None.
+                stdin_args: Dict[str, Any] = (
+                    {"stdin": subprocess.DEVNULL}
+                    if data is None
+                    else {"input": data}
+                )
+                proc = subprocess.run(
+                    argv,
+                    # See run_git for why this isn't a Path.
+                    cwd=str(self.top),
+                    env=self.env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    timeout=COMMAND_TIMEOUT,
+                    **stdin_args,
+                )
+                returncode = proc.returncode
+                stdout, stderr = proc.stdout, proc.stderr
+        except subprocess.TimeoutExpired as e:
+            # Show how far the command got, e.g. the question it waits at.
+            print(f"$ {cmd}  # timed out after {e.timeout}s")
+            for output in (e.stdout, e.stderr):
+                if output:
+                    text = output.decode("utf-8", "replace")
+                    print(text.replace("\r\n", "\n").rstrip("\n"))
+            raise
         elapsed = time.monotonic() - start
-        # Python on Windows writes `\r\n` to pipes; normalize so tests can match
-        # multi-line output.
+        # Terminals, and Python on Windows with pipes, end lines with `\r\n`;
+        # normalize so tests can match multi-line output.
         result = RepoResult(
             list(args),
-            proc.returncode,
-            proc.stdout.decode("utf-8", "replace").replace("\r\n", "\n"),
-            proc.stderr.decode("utf-8", "replace").replace("\r\n", "\n"),
+            returncode,
+            stdout.decode("utf-8", "replace").replace("\r\n", "\n"),
+            stderr.decode("utf-8", "replace").replace("\r\n", "\n"),
         )
         print(f"$ {cmd}  # exit {result.returncode} after {elapsed:.1f}s")
         if result.output:
@@ -1107,9 +1357,14 @@ class RepoClient:
         return result
 
     def init(
-        self, manifest_url: str, *args: str, check: bool = True
+        self,
+        manifest_url: str,
+        *args: str,
+        check: bool = True,
+        tty: bool = False,
+        stdin: Optional[str] = None,
     ) -> RepoResult:
-        """Run `repo init` installing the code under test."""
+        """Run `repo init` installing the code under test; see `run`."""
         return self.run(
             "init",
             "--manifest-url",
@@ -1121,11 +1376,19 @@ class RepoClient:
             "--no-repo-verify",
             *args,
             check=check,
+            tty=tty,
+            stdin=stdin,
         )
 
-    def sync(self, *args: str, check: bool = True) -> RepoResult:
-        """Run `repo sync`."""
-        return self.run("sync", *args, check=check)
+    def sync(
+        self,
+        *args: str,
+        check: bool = True,
+        tty: bool = False,
+        stdin: Optional[str] = None,
+    ) -> RepoResult:
+        """Run `repo sync`; see `run`."""
+        return self.run("sync", *args, check=check, tty=tty, stdin=stdin)
 
     def git(self, path: str, *args: str) -> str:
         """Run git in a checkout dir (relative to the client top)."""
