@@ -446,3 +446,24 @@ def test_smart_sync_without_tracked_branch(
     assert not [r for r in requests if "manifestserver" in r.path]
     assert client.head("foo") == foo.rev_parse("main")
     assert (client.top / "foo/f").read_text() == "foo"
+
+
+@pytest.mark.parametrize("mode_args", SYNC_MODES, ids=["interleaved", "phased"])
+def test_verbose(
+    host: GitHost, client: RepoClient, mode_args: List[str]
+) -> None:
+    """`sync --verbose` prints what git said as it fetched each project.
+
+    An interleaved sync used to drop it without a terminal, as here.
+    """
+    foo = host.create_repo("platform/foo", {"f": "1"})
+    host.create_manifest(
+        manifest_xml('<project name="platform/foo" path="foo" />')
+    )
+    client.init(host.manifest_url)
+    fetched = f"From {host.url_of('platform/foo')}\n"
+
+    assert fetched in client.sync(*mode_args, "--verbose").output
+    latest = foo.commit({"f": "2"})
+    assert fetched not in client.sync(*mode_args).output
+    assert client.head("foo") == latest
