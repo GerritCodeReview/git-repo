@@ -26,7 +26,7 @@ import platform
 import shlex
 import subprocess
 import sys
-from typing import List, NamedTuple, Tuple
+from typing import IO, List, NamedTuple, Tuple, Union
 
 
 # These should never be newer than the main.py version since this needs to be a
@@ -127,7 +127,7 @@ REPO_REV = os.environ.get("REPO_REV") or "stable"
 BUG_URL = "https://issues.gerritcodereview.com/issues/new?component=1370071"
 
 # increment this whenever we make important changes to this script
-VERSION = (2, 74)
+VERSION = (2, 75)
 
 # increment this if the MAINTAINER_KEYS block is modified
 KEYRING_VERSION = (2, 3)
@@ -513,6 +513,31 @@ def InitParser(parser: optparse.OptionParser) -> optparse.OptionParser:
     )
 
     return parser
+
+
+def can_redraw(stream: Union[int, IO], paged: bool = False) -> bool:
+    """Whether output to |stream| may redraw lines and use color.
+
+    Both take a terminal that acts on escape sequences.  A dumb one (TERM=dumb)
+    prints them as text, and every redraw of a progress line adds to the output
+    until it buries the result of the command.  Emacs shell buffers are dumb
+    terminals, and so are the terminals AI coding agents run commands on.
+
+    Everything in repo that draws progress, or that turns color on by default,
+    asks here rather than checking for a terminal itself.  The launcher has to
+    work on its own, so the rest of repo calls this through wrapper.Wrapper().
+
+    Args:
+        stream: A file object or a file descriptor.
+        paged: Whether |stream| is a pipe to a pager that repo started on a
+            terminal, which is where the output ends up.  That is for color:
+            nothing redraws lines in a pager.
+    """
+    if os.environ.get("TERM") == "dumb":
+        return False
+    if paged:
+        return True
+    return os.isatty(stream) if isinstance(stream, int) else stream.isatty()
 
 
 def run_command(cmd, **kwargs):
@@ -939,10 +964,13 @@ def _Fetch(url, cwd, src, quiet, verbose):
     if not verbose:
         cmd.append("--quiet")
     err = None
-    if not quiet and sys.stdout.isatty():
+    if not quiet and can_redraw(sys.stderr):
         cmd.append("--progress")
-    elif not verbose:
-        err = subprocess.PIPE
+    else:
+        # git draws progress whenever its stderr is a terminal, even a dumb one.
+        cmd.append("--no-progress")
+        if not verbose:
+            err = subprocess.PIPE
     cmd.append(src)
     cmd.append("+refs/heads/*:refs/remotes/origin/*")
     cmd.append("+refs/tags/*:refs/tags/*")

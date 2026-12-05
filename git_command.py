@@ -352,17 +352,25 @@ class GitCommand:
         if command_name in ("fetch", "clone"):
             env["GIT_TERMINAL_PROMPT"] = "0"
         if command_name in ("fetch", "clone", "push"):
-            # Need to use the --progress flag for fetch/clone/push so output
-            # will be displayed as by default git only does progress output if
-            # stderr is a TTY.
-            if sys.stderr.isatty():
-                if (
-                    "--progress" not in cmdv
-                    and "--no-progress" not in cmdv
-                    and "--quiet" not in cmdv
-                    and "-q" not in cmdv
-                ):
+            # By default git draws progress when its own stderr is a terminal.
+            # That is wrong both ways for us: it misses the terminal when we
+            # pass its stderr on, and it draws on a terminal that cannot
+            # redraw.  So always say which we want, unless the caller did:
+            # progress, if it goes straight to a stream that can redraw.
+            if (
+                "--progress" not in cmdv
+                and "--no-progress" not in cmdv
+                and "--quiet" not in cmdv
+                and "-q" not in cmdv
+            ):
+                if merge_output:
+                    captured, stream = capture_stdout, sys.stdout
+                else:
+                    captured, stream = capture_stderr, sys.stderr
+                if not captured and wrapper.Wrapper().can_redraw(stream):
                     command.append("--progress")
+                else:
+                    command.append("--no-progress")
         command.extend(cmdv[1:])
 
         event_log = (

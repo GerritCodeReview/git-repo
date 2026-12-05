@@ -39,6 +39,7 @@ import manifest_xml
 import platform_utils
 import project
 import repo_trace
+import wrapper
 
 
 class FakeProject:
@@ -2384,6 +2385,170 @@ def test_remote_fetch_retry_sleep(
                 assert not proj._RemoteFetch(output_redir=io.StringIO())
 
         assert mock_sleep.call_args_list == [mock.call(expected_sleep)]
+
+
+# Whether git is asked to be quiet & for progress, given whether repo is to be
+# quiet & verbose, and whether the output can redraw.
+_FETCH_PROGRESS = (
+    "quiet, verbose, can_redraw, expected",
+    (
+        (False, False, True, ["--quiet", "--progress"]),
+        (False, True, True, ["--progress"]),
+        (False, False, False, ["--quiet", "--no-progress"]),
+        (False, True, False, ["--no-progress"]),
+        (True, False, True, ["--quiet", "--no-progress"]),
+    ),
+)
+
+
+@pytest.mark.parametrize("captured", [False, True])
+@pytest.mark.parametrize(*_FETCH_PROGRESS)
+def test_remote_fetch_progress(
+    quiet: bool,
+    verbose: bool,
+    can_redraw: bool,
+    expected: List[str],
+    captured: bool,
+) -> None:
+    """A fetch has git draw progress only straight to a stdout that redraws."""
+    with utils_for_test.TempGitTree() as tempdir:
+        proj = _create_mock_project(tempdir)
+        proj.config.GetRemote("origin").ResetFetch()
+        with mock.patch.object(
+            git_command, "GitCommand"
+        ) as mock_git, mock.patch.object(
+            wrapper.Wrapper(), "can_redraw", return_value=can_redraw
+        ) as mock_can_redraw:
+            mock_git.return_value.Wait.return_value = 0
+            mock_git.return_value.stdout = ""
+            assert proj._RemoteFetch(
+                quiet=quiet,
+                verbose=verbose,
+                output_redir=io.StringIO() if captured else None,
+            )
+
+    cmd = mock_git.call_args[0][1]
+    flags = [x for x in cmd if x in ("--quiet", "--progress", "--no-progress")]
+    if captured:
+        # What is printed later cannot redraw anything.
+        expected = [x.replace("--progress", "--no-progress") for x in expected]
+    assert flags == expected
+    if quiet or captured:
+        mock_can_redraw.assert_not_called()
+    else:
+        # git's output is merged into stdout.
+        mock_can_redraw.assert_called_once_with(sys.stdout)
+
+
+@pytest.mark.parametrize(*_FETCH_PROGRESS)
+def test_apply_clone_bundle_progress(
+    quiet: bool, verbose: bool, can_redraw: bool, expected: List[str]
+) -> None:
+    """A fetch from a bundle has git draw progress only if stderr can redraw."""
+    with utils_for_test.TempGitTree() as tempdir:
+        proj = _create_mock_project(tempdir)
+        proj.GetRemote = mock.Mock()
+        proj.GetRemote.return_value.url = "http://localhost/project"
+        proj.GetRemote.return_value.fetch = []
+        proj._FetchBundle = mock.Mock(return_value=True)
+        with mock.patch.object(
+            git_command, "GitCommand"
+        ) as mock_git, mock.patch.object(
+            wrapper.Wrapper(), "can_redraw", return_value=can_redraw
+        ) as mock_can_redraw:
+            mock_git.return_value.Wait.return_value = 0
+            assert proj._ApplyCloneBundle(
+                initial=True, quiet=quiet, verbose=verbose
+            )
+
+    cmd = mock_git.call_args[0][1]
+    assert cmd[: 1 + len(expected)] == ["fetch"] + expected
+    if quiet:
+        mock_can_redraw.assert_not_called()
+    else:
+        mock_can_redraw.assert_called_once_with(sys.stderr)
+
+
+@pytest.mark.parametrize(
+    "quiet, verbose, can_redraw, expected",
+    (
+        (False, True, True, False),
+        (False, True, False, True),
+        # Without verbose, nobody gets to see the meter as curl draws it.
+        (False, False, True, True),
+        (True, True, True, True),
+    ),
+)
+def test_fetch_bundle_progress(
+    tmp_path: Path,
+    quiet: bool,
+    verbose: bool,
+    can_redraw: bool,
+    expected: bool,
+) -> None:
+    """curl draws its progress meter only if stderr shows it & can redraw."""
+    with utils_for_test.TempGitTree() as tempdir:
+        proj = _create_mock_project(tempdir)
+        with mock.patch.object(
+            subprocess, "Popen", side_effect=OSError("no curl")
+        ) as mock_popen, mock.patch.object(
+            wrapper.Wrapper(), "can_redraw", return_value=can_redraw
+        ) as mock_can_redraw:
+            assert not proj._FetchBundle(
+                "http://localhost/clone.bundle",
+                str(tmp_path / "tmp"),
+                str(tmp_path / "dst"),
+                quiet,
+                verbose,
+            )
+
+    cmd = mock_popen.call_args[0][0]
+    assert cmd[0] == "curl"
+    assert ("--silent" in cmd) == ("--show-error" in cmd) == expected
+    if quiet or not verbose:
+        mock_can_redraw.assert_not_called()
+    else:
+        mock_can_redraw.assert_called_once_with(sys.stderr)
+
+
+@pytest.mark.parametrize(
+    "can_redraw, expected",
+    (
+        (True, ["read-tree", "--reset", "-u", "-v", "HEAD"]),
+        (False, ["read-tree", "--reset", "-u", "HEAD"]),
+    ),
+)
+def test_read_tree_progress(can_redraw: bool, expected: List[str]) -> None:
+    """A new work tree has git draw progress only if stderr can redraw."""
+    with mock.patch.object(
+        wrapper.Wrapper(), "can_redraw", return_value=can_redraw
+    ) as mock_can_redraw:
+        assert project._ReadTreeCommand() == expected
+    mock_can_redraw.assert_called_once_with(sys.stderr)
+
+
+@pytest.mark.parametrize(
+    "can_redraw, expected",
+    (
+        (True, "\x1b[2K\rfoo/: note\n"),
+        (False, "foo/: note\n"),
+    ),
+)
+def test_sync_buffer_clears_progress_line(
+    capsys: pytest.CaptureFixture, can_redraw: bool, expected: str
+) -> None:
+    """Messages only erase a progress line where one can be drawn."""
+    proj = mock.Mock()
+    proj.RelPath.return_value = "foo"
+    syncbuf = project.SyncBuffer(mock.Mock())
+    syncbuf.info(proj, "%s", "note")
+    with mock.patch.object(
+        wrapper.Wrapper(), "can_redraw", return_value=can_redraw
+    ) as mock_can_redraw:
+        assert syncbuf.Finish()
+
+    assert capsys.readouterr().err == expected
+    mock_can_redraw.assert_called_once_with(sys.stderr)
 
 
 @pytest.mark.parametrize(
