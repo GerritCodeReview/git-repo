@@ -528,6 +528,19 @@ AGENT_ENV_VARS = ("AI_AGENT", "ANTIGRAVITY_AGENT")
 _ENV_YES = ("1", "true", "yes", "on")
 _ENV_NO = ("0", "false", "no", "off")
 
+# What repo adds to the environment of the git that it runs in an agent
+# session, where nobody is there for git to wait for either.
+AGENT_GIT_ENV = {
+    # git prints plain output on a dumb terminal, as repo does for agents.
+    "TERM": "dumb",
+    # git fails at once where it would ask for a user name or a password.
+    "GIT_TERMINAL_PROMPT": "0",
+    # git starts no pager ...
+    "GIT_PAGER": "cat",
+    # ... and its editor is a command that fails at once.
+    "GIT_EDITOR": "false",
+}
+
 
 def is_agent_session() -> bool:
     """Whether an AI coding agent, rather than a person, runs this command.
@@ -772,9 +785,8 @@ def run_git(*args, **kwargs):
     kwargs.setdefault("capture_output", True)
     kwargs.setdefault("check", True)
     if is_agent_session():
-        # git prints plain output on a dumb terminal, as repo does for agents.
-        env = kwargs.get("env")
-        kwargs["env"] = dict(os.environ if env is None else env, TERM="dumb")
+        env = os.environ if kwargs.get("env") is None else kwargs["env"]
+        kwargs["env"] = dict(env, **AGENT_GIT_ENV)
     try:
         return run_command([GIT] + list(args), **kwargs)
     except OSError as e:
