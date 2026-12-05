@@ -60,6 +60,15 @@ class SilentRepoExitError(RepoExitError):
     """RepoExitError that should no include CLI logging of issue/issues."""
 
 
+class NonInteractiveError(SilentRepoExitError):
+    """A command needed a person, but it is in an agent session.
+
+    interaction.require_person() prints why and what to do, and then raises
+    this.  Every such stop raises this one class, so that they can be counted
+    under one name.
+    """
+
+
 class ManifestParseError(RepoExitError):
     """Failed to parse the manifest file."""
 
