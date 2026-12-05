@@ -87,11 +87,20 @@ session gets them with and without one.
 | `repo init --config-name` | Name and email           | Stops               |
 | `repo sync`               | Run the post-sync hook?  | Skips the hook      |
 | `repo upload`             | Run the pre-upload hook? | Stops               |
+| `repo upload`             | Upload these commits?    | Stops               |
+| `repo upload`             | This many commits?       | Stops               |
+| `repo upload`             | Which branches? (editor) | Stops               |
 
 [Hooks] are scripts from the manifest, which repo only runs with approval.  In
 an agent session that takes `--verify`, or an approval that a person gave
 before and that still holds.  `repo upload` names `--verify` and `--no-verify`
 when it stops, and `--ignore-hooks` still lets it go on without the hook.
+
+`repo upload` shows what is ready for upload before it stops, and warns if
+that is unusually many commits.  `--yes` then uploads without either question,
+as it does for everyone.  With several branches to pick from, it also takes
+`--current-branch` or `--branch`, so that repo needs no editor to pick them in;
+name the projects too, unless all of the ones listed are to go.
 
 
 [Hooks]: ./repo-hooks.md
