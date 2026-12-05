@@ -26,12 +26,6 @@ import error
 import interaction
 
 
-@pytest.fixture
-def agent_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Put the test in an agent session."""
-    monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
-
-
 @pytest.mark.usefixtures("agent_session")
 def test_require_person_in_agent_session(
     capsys: pytest.CaptureFixture,

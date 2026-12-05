@@ -14,7 +14,9 @@
 
 """Unittests for the subcmds/upload.py module."""
 
-from typing import Iterator, List, Optional
+import builtins
+import sys
+from typing import Iterator, List, Optional, Tuple, Type
 from unittest import mock
 
 import pytest
@@ -377,3 +379,364 @@ def test_UploadAndReport_quiet_still_prints_errors(
     err = capsys.readouterr().err
     assert "[FAILED]" in err
     assert "[OK    ]" not in err
+
+
+def _stop(hint: str) -> str:
+    """Return what an upload prints as it stops in an agent session."""
+    return (
+        "error: repo does not ask questions in an agent session, so nothing "
+        f"was uploaded.\nhint: {hint}\n"
+    )
+
+
+def _ready_branch(
+    name: str, project_relpath: str, commits: int = 1
+) -> mock.MagicMock:
+    """Return a mock branch with `commits` commits ready for upload.
+
+    Its project has the default settings: repo asks before it uploads, and
+    again if there are more than 5 commits.
+    """
+    branch = _create_mock_branch(
+        name,
+        commits=[f"abc123{i} Fix {i}" for i in range(commits)],
+        project_relpath=project_relpath,
+    )
+    branch.date = "2026-08-26"
+    branch.project.dest_branch = None
+    branch.project.revisionExpr = "main"
+    branch.project.config.GetBoolean.return_value = None
+    branch.project.config.GetInt.return_value = None
+    return branch
+
+
+@pytest.mark.usefixtures("agent_session")
+@pytest.mark.parametrize(
+    "commits, warns, hint",
+    (
+        (1, False, "To upload, pass --yes."),
+        (5, False, "To upload, pass --yes."),
+        # --yes skips the warning about many commits, so that comes first.
+        (
+            6,
+            True,
+            "If you do mean to upload this many commits, pass --yes.",
+        ),
+    ),
+)
+def test_SingleBranch_in_agent_session(
+    cmd: upload.Upload,
+    capsys: pytest.CaptureFixture,
+    commits: int,
+    warns: bool,
+    hint: str,
+) -> None:
+    """The confirmation stops the upload, after it shows what is ready."""
+    opt, _ = cmd.OptionParser.parse_args([])
+    branch = _ready_branch("topic", "p1", commits=commits)
+    remote = branch.project.GetBranch.return_value.remote
+    remote.review = "https://review.example.com"
+
+    with mock.patch.object(
+        cmd, "_UploadAndReport"
+    ) as mock_upload, mock.patch.object(
+        upload.logger, "warning"
+    ) as mock_warning, mock.patch.object(
+        builtins, "input"
+    ) as ask, mock.patch.object(
+        sys, "stdin"
+    ) as stdin:
+        with pytest.raises(error.NonInteractiveError):
+            cmd._SingleBranch(opt, branch, _STUB_PEOPLE)
+
+    mock_upload.assert_not_called()
+    # Neither question is asked.
+    stdin.readline.assert_not_called()
+    ask.assert_not_called()
+    assert mock_warning.called == warns
+    captured = capsys.readouterr()
+    plural = "" if commits == 1 else "s"
+    assert f"  branch topic ({commits:2d} commit{plural}, " in captured.out
+    assert "abc1230 Fix 0" in captured.out
+    # Where to, as the question says that a person gets.
+    assert captured.out.endswith("\nto https://review.example.com\n")
+    assert "(y/N)?" not in captured.out
+    assert captured.err == _stop(hint)
+
+
+@pytest.mark.usefixtures("agent_session")
+@pytest.mark.parametrize("argv", (["--yes"], ["-y"]))
+@pytest.mark.parametrize("commits", (1, 6))
+def test_SingleBranch_yes_in_agent_session(
+    cmd: upload.Upload,
+    capsys: pytest.CaptureFixture,
+    argv: List[str],
+    commits: int,
+) -> None:
+    """--yes answers both questions in an agent session as anywhere."""
+    opt, _ = cmd.OptionParser.parse_args(argv)
+    branch = _ready_branch("topic", "p1", commits=commits)
+
+    with mock.patch.object(
+        cmd, "_UploadAndReport"
+    ) as mock_upload, mock.patch.object(
+        upload.logger, "warning"
+    ) as mock_warning:
+        cmd._SingleBranch(opt, branch, _STUB_PEOPLE)
+
+    mock_upload.assert_called_once_with(opt, [branch], _STUB_PEOPLE)
+    mock_warning.assert_not_called()
+    captured = capsys.readouterr()
+    assert "(y/N)? <--yes>\n" in captured.out
+    assert captured.err == ""
+
+
+@pytest.mark.usefixtures("agent_session")
+@pytest.mark.parametrize(
+    "branches, warning",
+    (
+        (1, "ATTENTION: You are uploading an unusually high number of "),
+        (2, "ATTENTION: One or more branches has an unusually high number "),
+    ),
+)
+def test_VerifyPendingCommits_in_agent_session(
+    capsys: pytest.CaptureFixture, branches: int, warning: str
+) -> None:
+    """The question about many commits stops the upload, after the warning."""
+    ready = [_ready_branch(f"b{i}", "p1") for i in range(branches)]
+    ready[-1].commits = ["commit"] * 6
+
+    with mock.patch.object(
+        upload.logger, "warning"
+    ) as mock_warning, mock.patch.object(builtins, "input") as ask:
+        with pytest.raises(error.NonInteractiveError):
+            upload._VerifyPendingCommits(ready)
+
+    ask.assert_not_called()
+    assert mock_warning.call_args_list[0][0][0].startswith(warning)
+    assert capsys.readouterr().err == _stop(
+        "If you do mean to upload this many commits, pass --yes."
+    )
+
+
+@pytest.mark.usefixtures("agent_session")
+@pytest.mark.parametrize(
+    "autoupload, commits, uploads, raises",
+    (
+        # The setting answers the confirmation, as it does for everyone ...
+        (True, 1, True, None),
+        # ... but not the question about many commits ...
+        (True, 6, False, error.NonInteractiveError),
+        # ... and it may answer no.
+        (False, 1, False, upload.UploadExitError),
+    ),
+)
+def test_SingleBranch_autoupload_in_agent_session(
+    cmd: upload.Upload,
+    autoupload: bool,
+    commits: int,
+    uploads: bool,
+    raises: Optional[Type[Exception]],
+) -> None:
+    """The review.URL.autoupload setting works in an agent session too."""
+    opt, _ = cmd.OptionParser.parse_args([])
+    branch = _ready_branch("topic", "p1", commits=commits)
+    branch.project.config.GetBoolean.return_value = autoupload
+
+    with mock.patch.object(
+        cmd, "_UploadAndReport"
+    ) as mock_upload, mock.patch.object(upload, "logger"):
+        if raises:
+            with pytest.raises(raises):
+                cmd._SingleBranch(opt, branch, _STUB_PEOPLE)
+        else:
+            cmd._SingleBranch(opt, branch, _STUB_PEOPLE)
+
+    assert mock_upload.called == uploads
+
+
+@pytest.mark.usefixtures("agent_session")
+@pytest.mark.parametrize(
+    "argv, commits, warns",
+    (
+        ([], 5, False),
+        ([], 6, True),
+        (["-c"], 6, True),
+        (["--branch=b1"], 6, True),
+        # --yes skips the warning for an agent session as for anyone.
+        (["-y"], 6, False),
+    ),
+)
+def test_MultipleBranches_many_commits_in_agent_session(
+    cmd: upload.Upload,
+    capsys: pytest.CaptureFixture,
+    argv: List[str],
+    commits: int,
+    warns: bool,
+) -> None:
+    """The stop at the editor has the warning about many commits too."""
+    opt, _ = cmd.OptionParser.parse_args(argv)
+    branch1 = _ready_branch("b1", "p1")
+    branch2 = _ready_branch("b1", "p2", commits=commits)
+    pending = [(branch1.project, [branch1]), (branch2.project, [branch2])]
+
+    with mock.patch.object(
+        upload.logger, "warning"
+    ) as mock_warning, mock.patch.object(
+        editor.Editor, "EditString"
+    ) as mock_edit:
+        with pytest.raises(error.NonInteractiveError):
+            cmd._MultipleBranches(opt, pending, _STUB_PEOPLE)
+
+    mock_edit.assert_not_called()
+    assert mock_warning.called == warns
+    if warns:
+        assert mock_warning.call_args_list[0][0][0].startswith(
+            "ATTENTION: One or more branches has an unusually high number "
+        )
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f" branch b1 ({commits:2d} commits, " in captured.err
+    # The hint is about the branches either way.
+    assert _stop("More than one branch is ready, and picking")[:-1] in (
+        captured.err
+    )
+
+
+def _pending_branches() -> List[Tuple[mock.MagicMock, List[mock.MagicMock]]]:
+    """Return branches ready for upload: two in one project, one in another."""
+    branch1 = _ready_branch("b1", "p1")
+    branch2 = _ready_branch("b2", "p1", commits=2)
+    branch2.project = branch1.project
+    branch3 = _ready_branch("b1", "p2")
+    return [(branch1.project, [branch1, branch2]), (branch3.project, [branch3])]
+
+
+# How _pending_branches() shows to whoever is to pick from them.
+_READY = """\
+
+project p1/:
+ branch b1 ( 1 commit, 2026-08-26) to remote branch main:
+        abc1230 Fix 0
+
+ branch b2 ( 2 commits, 2026-08-26) to remote branch main:
+        abc1230 Fix 0
+        abc1231 Fix 1
+
+project p2/:
+ branch b1 ( 1 commit, 2026-08-26) to remote branch main:
+        abc1230 Fix 0
+"""
+
+
+@pytest.mark.usefixtures("agent_session")
+@pytest.mark.parametrize("argv", ([], ["-y"], ["-c"], ["--branch=b1"]))
+def test_MultipleBranches_in_agent_session(
+    cmd: upload.Upload, capsys: pytest.CaptureFixture, argv: List[str]
+) -> None:
+    """The editor to pick branches in stops the upload, after the list."""
+    opt, _ = cmd.OptionParser.parse_args(argv)
+
+    with mock.patch.object(
+        cmd, "_UploadAndReport"
+    ) as mock_upload, mock.patch.object(
+        editor.Editor, "EditString"
+    ) as mock_edit:
+        with pytest.raises(error.NonInteractiveError):
+            cmd._MultipleBranches(opt, _pending_branches(), _STUB_PEOPLE)
+
+    mock_edit.assert_not_called()
+    mock_upload.assert_not_called()
+    captured = capsys.readouterr()
+    # The list is part of what the stop says, so it goes where that goes.
+    assert captured.out == ""
+    assert captured.err == f"Branches ready for upload:\n{_READY}" + _stop(
+        "More than one branch is ready, and picking from them takes an "
+        "editor.  To upload without one, pass --yes with --current-branch or "
+        "--branch=NAME, and the projects to upload."
+    )
+
+
+# How _pending_branches() shows in the editor of a person.
+_SCRIPT = """\
+# Uncomment the branches to upload:
+#
+# project p1/:
+#  branch b1 ( 1 commit, 2026-08-26) to remote branch main:
+#         abc1230 Fix 0
+#
+#  branch b2 ( 2 commits, 2026-08-26) to remote branch main:
+#         abc1230 Fix 0
+#         abc1231 Fix 1
+#
+# project p2/:
+#  branch b1 ( 1 commit, 2026-08-26) to remote branch main:
+#         abc1230 Fix 0
+"""
+
+
+def test_MultipleBranches_editor_script(
+    cmd: upload.Upload, capsys: pytest.CaptureFixture
+) -> None:
+    """A person gets the list in the editor, commented out, and not printed."""
+    opt, _ = cmd.OptionParser.parse_args([])
+
+    with mock.patch.object(
+        editor.Editor, "EditString", return_value=_SCRIPT
+    ) as mock_edit:
+        with pytest.raises(
+            upload.UploadExitError, match="nothing uncommented for upload"
+        ):
+            cmd._MultipleBranches(opt, _pending_branches(), _STUB_PEOPLE)
+
+    mock_edit.assert_called_once_with(_SCRIPT)
+    assert capsys.readouterr().out == ""
+
+
+def test_VerifyPendingCommits_output_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The warning comes after what is on stdout so far, even if buffered."""
+    branch = _ready_branch("topic", "p1", commits=6)
+    stdout = mock.Mock()
+    monkeypatch.setattr(sys, "stdout", stdout)
+    flushed = []
+
+    with mock.patch.object(
+        upload.logger,
+        "warning",
+        side_effect=lambda *args: flushed.append(stdout.flush.called),
+    ), mock.patch.object(builtins, "input", return_value="yes"):
+        assert upload._VerifyPendingCommits([branch])
+
+    assert flushed and all(flushed)
+
+
+@pytest.mark.usefixtures("agent_session")
+@pytest.mark.parametrize(
+    "argv",
+    (
+        ["-y", "-c"],
+        ["--yes", "--current-branch"],
+        ["-y", "--br=b1"],
+        ["--yes", "--branch=b1"],
+    ),
+)
+def test_MultipleBranches_no_editor_in_agent_session(
+    cmd: upload.Upload, argv: List[str]
+) -> None:
+    """The options that do without the editor work in an agent session."""
+    opt, _ = cmd.OptionParser.parse_args(argv)
+    branch1 = _create_mock_branch("b1", project_relpath="p1")
+    branch2 = _create_mock_branch("b1", project_relpath="p2")
+    pending = [(branch1.project, [branch1]), (branch2.project, [branch2])]
+
+    with mock.patch.object(
+        cmd, "_UploadAndReport"
+    ) as mock_upload, mock.patch.object(
+        editor.Editor, "EditString"
+    ) as mock_edit:
+        cmd._MultipleBranches(opt, pending, _STUB_PEOPLE)
+
+    mock_edit.assert_not_called()
+    mock_upload.assert_called_once_with(opt, [branch1, branch2], _STUB_PEOPLE)

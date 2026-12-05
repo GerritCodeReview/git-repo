@@ -15,7 +15,7 @@
 """E2E tests for how repo adapts to where it runs & to who runs it."""
 
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple
+from typing import Any, Dict, List, NamedTuple, Tuple
 
 import harness
 import pytest
@@ -109,6 +109,7 @@ def _where(*expectations: str) -> List[Any]:
 OUTPUTS = _where("redraws")
 PEOPLE = _where("person")
 QUESTIONS = _where("person", "agent")
+AGENTS = _where("agent")
 
 # What repo says wherever it does not ask a question in an agent session.
 NO_QUESTIONS = "repo does not ask questions in an agent session"
@@ -486,3 +487,159 @@ def test_upload_hook(
     # What everyone else gets, which names one of the options.
     denied = "ERROR: You must allow the pre-upload hook or use --no-verify.\n"
     assert (denied in result.output) == (not agent)
+
+
+# Where the manifests of the upload tests send changes for review.  No upload
+# gets that far: the tests are about what repo asks before it uploads.
+REVIEW_URL = "https://review.invalid"
+
+
+def _checkout_for_upload(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    projects: Tuple[str, ...] = ("foo",),
+) -> None:
+    """Sync `projects` & commit a change to upload in each of them."""
+    for name in projects:
+        host.create_repo(f"platform/{name}", {"f": name})
+    host.create_manifest(
+        harness.manifest_xml(
+            *(
+                f'<project name="platform/{name}" path="{name}" />'
+                for name in projects
+            ),
+            review=REVIEW_URL,
+        )
+    )
+    client.init(host.manifest_url)
+    client.sync()
+    client.run("start", "topic", "--all")
+    for name in projects:
+        (client.top / name / "f").write_text("changed")
+        client.git(name, "commit", "-q", "-a", "-m", "local change")
+
+
+def _upload_stop(hint: str) -> str:
+    """Return what `repo upload` prints as it stops in an agent session."""
+    return f"error: {NO_QUESTIONS}, so nothing was uploaded.\nhint: {hint}\n"
+
+
+@pytest.mark.parametrize("tty,env,agent", AGENTS)
+def test_upload_confirmation(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    env: Dict[str, str],
+    agent: bool,
+) -> None:
+    """`repo upload` asks before it uploads, except in an agent session.
+
+    Everyone else is asked with or without a terminal, as scripts may pipe
+    the answer in.  An agent session says which option answers instead.
+    """
+    _checkout_for_upload(host, client)
+    client.env.update(env)
+
+    result = client.run("upload", check=False, tty=tty, stdin="n\n")
+
+    assert result.returncode == 1
+    # What would be uploaded shows either way.
+    assert "Upload project foo/ to remote branch main:" in result.stdout
+    assert (f"to {REVIEW_URL} (y/N)? " in result.stdout) == (not agent)
+    # An agent session is told where to as well, without the question.
+    assert (f"to {REVIEW_URL}\n" in result.stdout) == agent
+    stop = _upload_stop("To upload, pass --yes.")
+    assert (stop in result.output) == agent
+    assert tty or stop not in result.stdout
+    assert "NonInteractiveError" not in result.output
+    assert ("upload aborted by user" in result.output) == (not agent)
+
+
+@pytest.mark.parametrize("tty,env,agent", AGENTS)
+def test_upload_many_commits(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    env: Dict[str, str],
+    agent: bool,
+) -> None:
+    """`repo upload` asks again about a lot of commits; see above.
+
+    An agent session gets the warning before it stops at the first question,
+    as the option that answers that one skips the warning.
+    """
+    _checkout_for_upload(host, client)
+    # Make one commit a lot.
+    review = f"review.{REVIEW_URL}"
+    client.git("foo", "config", f"{review}.uploadwarningthreshold", "0")
+    client.env.update(env)
+
+    # With both questions to ask, and then with this one only.
+    for autoupload, stdin in ((None, "y\nno\n"), ("true", "no\n")):
+        if autoupload:
+            client.git("foo", "config", f"{review}.autoupload", autoupload)
+
+        result = client.run("upload", check=False, tty=tty, stdin=stdin)
+
+        assert result.returncode == 1
+        # An agent session stops at the first question, where there is one,
+        # and does not get to the second.
+        asked = f"to {REVIEW_URL} (y/N)? " in result.stdout
+        assert asked == (not agent and not autoupload)
+        warning = (
+            "ATTENTION: You are uploading an unusually high number of commits"
+        )
+        # Once: where a person is asked about it, or where an agent stops.
+        assert result.output.count(warning) == 1
+        question = "If you are sure you intend to do this, type 'yes': "
+        assert (question in result.output) == (not agent)
+        stop = _upload_stop(
+            "If you do mean to upload this many commits, pass --yes."
+        )
+        assert (stop in result.output) == agent
+        assert tty or stop not in result.stdout
+        assert _upload_stop("To upload, pass --yes.") not in result.output
+        assert "NonInteractiveError" not in result.output
+        assert ("upload aborted by user" in result.output) == (not agent)
+
+
+@pytest.mark.parametrize("tty,env,agent", AGENTS)
+def test_upload_branches(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    env: Dict[str, str],
+    agent: bool,
+) -> None:
+    """`repo upload` opens no editor to pick branches in an agent session.
+
+    It lists them instead, as the editor would.
+    """
+    _checkout_for_upload(host, client, projects=("foo", "bar"))
+    # Make the one commit of a project a lot.
+    threshold = f"review.{REVIEW_URL}.uploadwarningthreshold"
+    client.git("foo", "config", threshold, "0")
+    client.env.update(env)
+
+    result = client.run("upload", check=False, tty=tty)
+
+    assert result.returncode == 1
+    # The list goes where the stop goes.
+    assert ("Branches ready for upload:\n" in result.output) == agent
+    assert tty or "Branches ready for upload:" not in result.stdout
+    for name in ("foo", "bar"):
+        ready = f"\nproject {name}/:\n branch topic ( 1 commit, "
+        assert (ready in result.output) == agent
+    # A person gets this warning after they pick branches in the editor.
+    warning = "ATTENTION: One or more branches has an unusually high number"
+    assert (warning in result.output) == agent
+    stop = _upload_stop(
+        "More than one branch is ready, and picking from them takes an "
+        "editor.  To upload without one, pass --yes with --current-branch or "
+        "--branch=NAME, and the projects to upload."
+    )
+    assert (stop in result.output) == agent
+    assert tty or stop not in result.stdout
+    assert "NonInteractiveError" not in result.output
+    # The editor of the tests leaves the list as it is: all commented out.
+    assert ("nothing uncommented for upload" in result.output) == (not agent)
