@@ -21,6 +21,8 @@ import urllib.parse
 
 import error
 import git_refs
+import interaction
+import wrapper
 
 
 # The API we've documented to hook authors.  Keep in sync with repo-hooks.md.
@@ -49,7 +51,8 @@ class RepoHook:
       If stdout is a tty, can prompt about running hooks if needed.
       If user denies running hooks, the action is cancelled. If stdout is
       not a tty and we would need to prompt about hooks, action is
-      cancelled.
+      cancelled.  The same goes for an agent session, tty or not, where the
+      error names both of the options below.
     - no-verify=False, verify=True:
       Always run hooks with no prompt.
     - no-verify=True, verify=False:
@@ -170,6 +173,8 @@ class RepoHook:
         Raises:
             HookError: Raised if the user doesn't approve and
                 abort_if_user_denies was passed to the consturctor.
+            NonInteractiveError: Raised instead of that in an agent session,
+                where nobody is asked, unless ignore_hooks was passed too.
         """
         if self._ManifestUrlHasSecureScheme():
             return self._CheckForHookApprovalManifest()
@@ -194,6 +199,8 @@ class RepoHook:
         Raises:
             HookError: Raised if the user doesn't approve and
                 abort_if_user_denies was passed to the consturctor.
+            NonInteractiveError: Raised instead of that in an agent session,
+                where nobody is asked, unless ignore_hooks was passed too.
         """
         hooks_config = self._hooks_project.config
         git_approval_key = f"repo.hooks.{self._hook_type}.{subkey}"
@@ -213,8 +220,8 @@ class RepoHook:
         else:
             prompt = ""
 
-        # Prompt the user if we're not on a tty; on a tty we'll assume "no".
-        if sys.stdout.isatty():
+        # Ask if a person is there to answer; if not, we'll assume "no".
+        if wrapper.Wrapper().is_interactive(sys.stdout):
             prompt += main_prompt + " (yes/always/NO)? "
             response = input(prompt).lower()
             print()
@@ -227,12 +234,22 @@ class RepoHook:
                 return True
 
         # For anything else, we'll assume no approval.
+        hook = f"the {self._hook_type} hook from {self._manifest_url}"
         if self._abort_if_user_denies:
+            # --ignore-hooks carries on without the hook, as it does when a
+            # person says no.
+            if not self._ignore_hooks:
+                interaction.require_person(
+                    f"{hook} was not approved",
+                    hint="Pass --verify to run the hook, or --no-verify to "
+                    "skip it.",
+                )
             raise error.HookError(
                 "You must allow the %s hook or use --no-verify."
                 % self._hook_type
             )
 
+        interaction.note_skipped(hook)
         return False
 
     def _ManifestUrlHasSecureScheme(self):
@@ -438,6 +455,10 @@ class RepoHook:
                 In all these cases the user did not pass the proper arguments to
                 ignore the result through the option combinations as listed in
                 AddHookOptionGroup().
+
+        Raises:
+            NonInteractiveError: A required hook has no approval, and nobody is
+                asked for it in an agent session (from _CheckForHookApproval).
         """
         # Make sure our own callers use the documented API.
         exp_kwargs = _API_ARGS.get(self._hook_type, set())

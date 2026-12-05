@@ -22,6 +22,10 @@ fetched via secure protocols (e.g. https://), the user is prompted once.  For
 insecure protocols (e.g. http://), the user is prompted whenever the registered
 repohooks project is updated and a hook is triggered.
 
+Nobody is prompted when stdout is not a terminal or when an AI coding agent
+runs the command (see [agent sessions](./agent-sessions.md)).  The hook then
+only runs if it was approved before or if the command has `--verify`.
+
 ## Manifest Settings
 
 For the full syntax, see the [repo manifest format](./manifest-format.md).

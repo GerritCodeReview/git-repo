@@ -85,6 +85,14 @@ session gets them with and without one.
 |---------------------------|--------------------------|---------------------|
 | `repo init`               | Name, email and color    | Skips them          |
 | `repo init --config-name` | Name and email           | Stops               |
+| `repo sync`               | Run the post-sync hook?  | Skips the hook      |
+| `repo upload`             | Run the pre-upload hook? | Stops               |
+
+[Hooks] are scripts from the manifest, which repo only runs with approval.  In
+an agent session that takes `--verify`, or an approval that a person gave
+before and that still holds.  `repo upload` names `--verify` and `--no-verify`
+when it stops, and `--ignore-hooks` still lets it go on without the hook.
 
 
+[Hooks]: ./repo-hooks.md
 [variable proposed for all agents]: https://github.com/agentsmd/agents.md/issues/136
