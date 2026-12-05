@@ -124,31 +124,38 @@ class TestColoringInit:
     """Tests for Coloring.__init__ color mode logic."""
 
     @pytest.mark.parametrize(
-        "state, isatty, pager_active, expected",
+        "state, isatty, pager_active, term, expected",
         (
             # "always" enables color unconditionally.
-            ("always", False, False, True),
+            ("always", False, False, "xterm", True),
+            ("always", True, False, "dumb", True),
             # "never" disables color unconditionally.
-            ("never", True, True, False),
+            ("never", True, True, "xterm", False),
             # auto/true/yes enable color only on a TTY or active pager.
-            ("auto", True, False, True),
-            ("auto", False, False, False),
-            ("auto", False, True, True),
-            ("true", True, False, True),
-            ("true", False, False, False),
-            ("true", False, True, True),
-            ("yes", True, False, True),
-            ("yes", False, False, False),
-            ("yes", False, True, True),
+            ("auto", True, False, "xterm", True),
+            ("auto", False, False, "xterm", False),
+            ("auto", False, True, "xterm", True),
+            ("true", True, False, "xterm", True),
+            ("true", False, False, "xterm", False),
+            ("true", False, True, "xterm", True),
+            ("yes", True, False, "xterm", True),
+            ("yes", False, False, "xterm", False),
+            ("yes", False, True, "xterm", True),
+            # ... unless the terminal is a dumb one.
+            ("auto", True, False, "dumb", False),
+            ("auto", False, True, "dumb", False),
         ),
     )
     def test_color_mode(
         self,
+        monkeypatch: pytest.MonkeyPatch,
         state: str,
         isatty: bool,
         pager_active: bool,
+        term: str,
         expected: bool,
     ) -> None:
+        monkeypatch.setenv("TERM", term)
         with mock.patch.object(
             os, "isatty", return_value=isatty
         ), mock.patch.object(pager, "active", pager_active):

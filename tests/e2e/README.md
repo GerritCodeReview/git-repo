@@ -46,3 +46,4 @@ it in `RepoClient.env`.
 * `test_failures.py`: failure paths (missing projects, dirty trees, ...).
 * `test_workflows.py`: multi-step workflows.
 * `test_manifest_regressions.py`: manifests that broke users in the past.
+* `test_terminal.py`: progress & color, on terminals & elsewhere.

@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+from typing import Dict, List
 import unittest
 from unittest import mock
 
@@ -165,7 +166,7 @@ class GitCommandStreamLogsTest(unittest.TestCase):
         cmd = git_command.GitCommand(None, ["push"])
 
         self.mock_popen.assert_called_once_with(
-            ["git", "push"],
+            ["git", "push", "--no-progress"],
             cwd=None,
             env=mock.ANY,
             stdin=None,
@@ -176,27 +177,66 @@ class GitCommandStreamLogsTest(unittest.TestCase):
         mock_stderr.write.assert_called_once_with(logs)
         self.assertEqual(cmd.stderr, logs)
 
-    @mock.patch.object(sys, "stderr")
-    def test_push_injects_progress_only_when_tty_and_not_suppressed(
-        self, mock_stderr: mock.MagicMock
-    ) -> None:
-        mock_stderr.isatty.return_value = True
-        self.mock_process.stderr = io.BufferedReader(io.BytesIO(b""))
-        git_command.GitCommand(None, ["push"])
-        self.mock_popen.assert_called_once()
-        cmd = self.mock_popen.call_args[0][0]
-        self.assertEqual(cmd, ["git", "push", "--progress"])
 
-    @mock.patch.object(sys, "stderr")
-    def test_push_does_not_inject_progress_when_no_progress_set(
-        self, mock_stderr: mock.MagicMock
-    ) -> None:
-        mock_stderr.isatty.return_value = True
-        self.mock_process.stderr = io.BufferedReader(io.BytesIO(b""))
-        git_command.GitCommand(None, ["push", "--no-progress"])
-        self.mock_popen.assert_called_once()
-        cmd = self.mock_popen.call_args[0][0]
-        self.assertEqual(cmd, ["git", "push", "--no-progress"])
+@pytest.mark.parametrize(
+    "cmdv, kwargs, can_redraw, expected",
+    (
+        # repo tells git whether to draw progress ...
+        (["push"], {}, True, ["push", "--progress"]),
+        (["push"], {}, False, ["push", "--no-progress"]),
+        (["fetch", "origin"], {}, True, ["fetch", "--progress", "origin"]),
+        (["fetch", "origin"], {}, False, ["fetch", "--no-progress", "origin"]),
+        (["clone", "url"], {}, True, ["clone", "--progress", "url"]),
+        (["clone", "url"], {}, False, ["clone", "--no-progress", "url"]),
+        # ... which is for the stream that git's stderr goes to ...
+        (["push"], {"capture_stdout": True}, True, ["push", "--progress"]),
+        (["push"], {"merge_output": True}, True, ["push", "--progress"]),
+        (["push"], {"merge_output": True}, False, ["push", "--no-progress"]),
+        # ... but not if repo captures it ...
+        (["push"], {"capture_stderr": True}, True, ["push", "--no-progress"]),
+        (
+            ["push"],
+            {"merge_output": True, "capture_stdout": True},
+            True,
+            ["push", "--no-progress"],
+        ),
+        # ... unless the caller already did ...
+        (["push", "--progress"], {}, False, ["push", "--progress"]),
+        (["push", "--no-progress"], {}, True, ["push", "--no-progress"]),
+        (["fetch", "--quiet"], {}, True, ["fetch", "--quiet"]),
+        (["fetch", "-q"], {}, False, ["fetch", "-q"]),
+        # ... or the command has none.
+        (["status"], {}, True, ["status"]),
+        (["status"], {}, False, ["status"]),
+    ),
+)
+def test_progress_flag(
+    cmdv: List[str],
+    kwargs: Dict[str, bool],
+    can_redraw: bool,
+    expected: List[str],
+) -> None:
+    """git draws progress only where it is shown at once & can redraw."""
+    _ = git_command.user_agent.git
+    process = mock.MagicMock()
+    process.stderr = io.BufferedReader(io.BytesIO(b""))
+    process.communicate.return_value = (None, None)
+    process.wait.return_value = 0
+    with mock.patch.object(
+        subprocess, "Popen", return_value=process
+    ) as popen, mock.patch.object(
+        wrapper.Wrapper(), "can_redraw", return_value=can_redraw
+    ) as mock_can_redraw:
+        git_command.GitCommand(None, cmdv, **kwargs)
+    assert popen.call_args[0][0] == ["git"] + expected
+    merged = kwargs.get("merge_output")
+    captured = kwargs.get("capture_stdout" if merged else "capture_stderr")
+    if cmdv == expected or captured:
+        mock_can_redraw.assert_not_called()
+    else:
+        mock_can_redraw.assert_called_once_with(
+            sys.stdout if merged else sys.stderr
+        )
 
 
 class GitCommandCaptureBytesTest(unittest.TestCase):
