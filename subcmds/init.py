@@ -21,6 +21,7 @@ import color
 import command
 import error
 import git_command
+import interaction
 import repo_logging
 import wrapper
 
@@ -185,17 +186,18 @@ to update the working directory files.
             return value
         return a
 
+    def _HasUser(self) -> bool:
+        """Whether git has a name & an email for the user of this checkout."""
+        # This looks in the user's config too, which the manifest project's
+        # falls back to.
+        config = self.manifest.manifestProject.config
+        return config.Has("user.name") and config.Has("user.email")
+
     def _ShouldConfigureUser(self, opt, existing_checkout):
-        gc = self.client.globalConfig
         mp = self.manifest.manifestProject
 
-        # If we don't have local settings, get from global.
-        if not mp.config.Has("user.name") or not mp.config.Has("user.email"):
-            if not gc.Has("user.name") or not gc.Has("user.email"):
-                return True
-
-            mp.config.SetString("user.name", gc.GetString("user.name"))
-            mp.config.SetString("user.email", gc.GetString("user.email"))
+        if not self._HasUser():
+            return True
 
         if not opt.quiet and not existing_checkout or opt.verbose:
             print()
@@ -276,6 +278,17 @@ to update the working directory files.
         if a in ("y", "yes", "t", "true", "on"):
             gc.SetString("color.ui", "auto")
 
+    def _NoteSkippedQuestions(self) -> None:
+        """Say which setup questions an agent session went without, if any."""
+        user = not self._HasUser()
+        color_ui = not self._HasColorSet(self.client.globalConfig)
+        if user and color_ui:
+            interaction.note_skipped("the name, email and color questions")
+        elif user:
+            interaction.note_skipped("the name and email questions")
+        elif color_ui:
+            interaction.note_skipped("the color question")
+
     def _DisplayResult(self):
         if self.manifest.IsMirror:
             init_type = "mirror "
@@ -350,6 +363,19 @@ to update the working directory files.
                 self.OptionParser.error("too many arguments to init")
 
     def Execute(self, opt, args):
+        # A mirror has no setup questions, so --config-name does nothing there.
+        if opt.config_name and not (opt.mirror or self.manifest.IsMirror):
+            interaction.require_person(
+                (
+                    "nothing was changed"
+                    if self.manifest.manifestProject.Exists
+                    else "nothing was initialized"
+                ),
+                hint="--config-name asks for a name and an email.  Leave it "
+                "out, and set user.name and user.email with "
+                "`git config --global` instead.",
+            )
+
         reqs = wrapper.Wrapper().Requirements.from_dir(wrapper.WrapperDir())
         git_command.git_require(reqs.get_hard_ver("git"), fail=True)
         min_git_version_soft = reqs.get_soft_ver("git")
@@ -408,12 +434,19 @@ to update the working directory files.
 
         self._SyncManifest(opt)
 
-        if os.isatty(0) and os.isatty(1) and not self.manifest.IsMirror:
-            if opt.config_name or self._ShouldConfigureUser(
-                opt, existing_checkout
-            ):
-                self._ConfigureUser(opt)
-            self._ConfigureColor()
+        if not self.manifest.IsMirror:
+            # The setup questions are optional, and only for a person.
+            is_interactive = wrapper.Wrapper().is_interactive
+            if is_interactive(0) and is_interactive(1):
+                if opt.config_name or self._ShouldConfigureUser(
+                    opt, existing_checkout
+                ):
+                    self._ConfigureUser(opt)
+                self._ConfigureColor()
+            else:
+                # Also with --quiet, which does not keep a person from being
+                # asked.
+                self._NoteSkippedQuestions()
 
         if not opt.quiet:
             self._DisplayResult()
