@@ -47,9 +47,8 @@ terminal or the terminal is a dumb one (`TERM=dumb`).
 
 repo also runs git with `TERM=dumb`, so that git leaves out color and the
 escape sequences that erase lines, as it does on a dumb terminal.  git and the
-programs that it starts, such as hooks, take the terminal for a dumb one in
-every other way too.  For one, git only starts an editor there if `GIT_EDITOR`,
-`core.editor` or `EDITOR` names it.
+programs that it starts, such as git hooks, take the terminal for a dumb one
+in every other way too.
 
 ### No pager
 
@@ -115,6 +114,26 @@ similar command when more than one is close to a mistyped one, or when
 `help.autocorrect` in the git config is `prompt`.  It asks for a user name and
 a password when a server wants them over HTTP and they are not in a netrc
 file.
+
+### No questions from git or gcloud
+
+The git that repo runs does not wait for a person either.  repo sets these for
+it, whatever the environment has:
+
+| Setting                 | What git does                                     |
+|-------------------------|---------------------------------------------------|
+| `GIT_TERMINAL_PROMPT=0` | Fails at once where it would ask for a user name or a password at the terminal.  A credential helper still works. |
+| `GIT_PAGER=cat`         | Starts no pager.                                  |
+| `GIT_EDITOR=false`      | Fails at once where it would open an editor.      |
+
+repo runs `gcloud`, which reads a manifest at a `gs://` URL, with
+`CLOUDSDK_CORE_DISABLE_PROMPTS=1`.
+
+These settings are for the git and the gcloud that repo runs.  repo's own
+[hooks], and the commands that `repo forall`, `repo.fetchcmd` and
+`repo.reprojectcmd` run, get the environment as it is, and what they ask is
+theirs to decide.  So is what a git hook asks, though it gets what repo sets
+for git.
 
 
 [Hooks]: ./repo-hooks.md
