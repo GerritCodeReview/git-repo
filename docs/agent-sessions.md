@@ -135,6 +135,22 @@ These settings are for the git and the gcloud that repo runs.  repo's own
 theirs to decide.  So is what a git hook asks, though it gets what repo sets
 for git.
 
+## Agent sessions in the logs
 
+repo logs what it runs as [git trace2 events], where git is set up to log its
+own with `trace2.eventTarget`.
+
+*   A command that stops rather than ask has an `error` event that ends in
+    `RepoExitError:NonInteractiveError`, whatever the question was.  A mistyped
+    command is not in the logs: repo logs the commands that it starts, and none
+    starts there.
+*   To tell the commands of agents from those of people, name the environment
+    variables that say who runs a command, such as `AI_AGENT`, in
+    `trace2.envVars` in the git config.  git then logs them, each as a
+    `def_param` event, for the git commands that repo runs.  The session IDs
+    of those and of the repo command start with the same ID.
+
+
+[git trace2 events]: https://git-scm.com/docs/api-trace2#_event_format
 [Hooks]: ./repo-hooks.md
 [variable proposed for all agents]: https://github.com/agentsmd/agents.md/issues/136
