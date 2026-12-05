@@ -15,7 +15,7 @@
 """E2E tests for how repo adapts its output to where it goes."""
 
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 import harness
 import pytest
@@ -36,14 +36,52 @@ OUTPUTS = [
         True, {"TERM": "dumb"}, False, id="dumb-terminal", marks=needs_pty
     ),
     pytest.param(True, {}, True, id="terminal", marks=needs_pty),
+    # An AI coding agent runs repo: see docs/agent-sessions.md.
+    pytest.param(
+        True,
+        {"REPO_NON_INTERACTIVE": "1"},
+        False,
+        id="agent-REPO_NON_INTERACTIVE",
+        marks=needs_pty,
+    ),
+    pytest.param(
+        True,
+        {"AI_AGENT": "some-agent"},
+        False,
+        id="agent-AI_AGENT",
+        marks=needs_pty,
+    ),
+    pytest.param(
+        True,
+        {"ANTIGRAVITY_AGENT": "1"},
+        False,
+        id="agent-ANTIGRAVITY_AGENT",
+        marks=needs_pty,
+    ),
+    pytest.param(
+        True,
+        {"REPO_NON_INTERACTIVE": "0", "AI_AGENT": "some-agent"},
+        True,
+        id="agent-switched-off",
+        marks=needs_pty,
+    ),
 ]
+
+
+def _user_config(client: harness.RepoClient) -> str:
+    """Return the path of the user-level git config of `client`."""
+    return str(Path(client.env["HOME"]) / ".gitconfig")
 
 
 def _checkout_with_change(
     host: harness.GitHost, client: harness.RepoClient
-) -> None:
-    """Sync a project & modify a file in it, for `repo status` to report."""
-    host.create_repo("platform/foo", {"f": "foo"})
+) -> harness.ServerRepo:
+    """Sync a project & modify a file in it, for `repo status` to report.
+
+    Returns:
+        The project's repo on the server.
+    """
+    foo = host.create_repo("platform/foo", {"f": "foo"})
     host.create_manifest(
         harness.manifest_xml('<project name="platform/foo" path="foo" />')
     )
@@ -51,8 +89,10 @@ def _checkout_with_change(
     client.sync()
     (client.top / "foo" / "f").write_text("changed")
     # The harness turns color off for all the other tests.
-    gitconfig = Path(client.env["HOME"]) / ".gitconfig"
-    harness.run_git("config", "--file", str(gitconfig), "color.ui", "auto")
+    harness.run_git(
+        "config", "--file", _user_config(client), "color.ui", "auto"
+    )
+    return foo
 
 
 @pytest.mark.parametrize("tty,env,redraws", OUTPUTS)
@@ -98,25 +138,74 @@ def test_progress(
 
 
 @pytest.mark.parametrize("tty,env,shows_color", OUTPUTS)
-@pytest.mark.parametrize("flag", [None, "always", "never"])
 def test_color(
     host: harness.GitHost,
     client: harness.RepoClient,
     tty: bool,
     env: Dict[str, str],
     shows_color: bool,
-    flag: Optional[str],
 ) -> None:
     """By default, repo only uses color where it shows; a flag overrides."""
     _checkout_with_change(host, client)
     client.env.update(env)
 
-    args = [] if flag is None else [f"--color={flag}"]
-    result = client.run(*args, "status", tty=tty)
+    for args, expected in (
+        ([], shows_color),
+        (["--color=always"], True),
+        (["--color=never"], False),
+    ):
+        result = client.run(*args, "status", tty=tty)
+        assert "project foo/" in result.stdout
+        assert (CSI in result.output) == expected, args
 
-    assert "project foo/" in result.stdout
-    expected = shows_color if flag is None else flag == "always"
-    assert (CSI in result.output) == expected
+    # So does the user's git config.
+    harness.run_git(
+        "config", "--file", _user_config(client), "color.ui", "always"
+    )
+    assert CSI in client.run("status", tty=tty).output
+
+
+@pytest.mark.parametrize(
+    "env,term",
+    [
+        ({}, "xterm"),
+        ({"TERM": "dumb"}, "dumb"),
+        ({"REPO_NON_INTERACTIVE": "1"}, "dumb"),
+        ({"AI_AGENT": "some-agent"}, "dumb"),
+        ({"ANTIGRAVITY_AGENT": "1"}, "dumb"),
+        ({"REPO_NON_INTERACTIVE": "0", "AI_AGENT": "some-agent"}, "xterm"),
+    ],
+)
+def test_git_terminal(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    env: Dict[str, str],
+    term: str,
+) -> None:
+    """In an agent session, the git that repo runs prints plain output too.
+
+    git does on a dumb terminal, so repo tells it that the terminal is one.  A
+    hook that git runs in a rebase shows what git was told.
+    """
+    foo = _checkout_with_change(host, client)
+    client.run("start", "topic", "foo")
+    client.git("foo", "commit", "-q", "-a", "-m", "local change")
+    foo.commit({"upstream": "new"})
+    client.sync("-n")
+    hook = (
+        client.top
+        / "foo"
+        / client.git("foo", "rev-parse", "--git-path", "hooks/pre-rebase")
+    )
+    # Not write_text(), which would end the lines with `\r\n` on Windows.
+    hook.write_bytes(b'#!/bin/sh\necho "git has TERM=$TERM"\n')
+    hook.chmod(0o755)
+    client.env.update(env)
+
+    result = client.run("rebase", "foo")
+
+    assert f"git has TERM={term}\n" in result.output
+    assert (client.top / "foo" / "upstream").read_text() == "new"
 
 
 @needs_pty
