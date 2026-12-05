@@ -39,6 +39,10 @@ ERROR_EVENT_LOGGING_PREFIX = "RepoGitCommandError"
 GIT_ERROR_STDOUT_LINES = 1
 GIT_ERROR_STDERR_LINES = 10
 INVALID_GIT_EXIT_CODE = 126
+# How long git is to wait before it draws the progress that no option turns
+# off, in seconds, where that progress is not wanted: longer than any command
+# runs, and the most that fits the int that git keeps it in.
+_NO_PROGRESS_DELAY = str(2**31 - 1)
 
 logger = repo_logging.RepoLogger(__file__)
 
@@ -353,26 +357,38 @@ class GitCommand:
 
         if command_name in ("fetch", "clone"):
             env["GIT_TERMINAL_PROMPT"] = "0"
-        if command_name in ("fetch", "clone", "push"):
-            # By default git draws progress when its own stderr is a terminal.
-            # That is wrong both ways for us: it misses the terminal when we
-            # pass its stderr on, and it draws on a terminal that cannot
-            # redraw.  So always say which we want, unless the caller did:
-            # progress, if it goes straight to a stream that can redraw.
+
+        # git is to draw progress if the caller says so, or else if it goes
+        # straight to a stream that can redraw.
+        if "--progress" in cmdv or "--no-progress" in cmdv:
+            draw_progress = "--progress" in cmdv
+        else:
+            if merge_output:
+                captured, stream = capture_stdout, sys.stdout
+            else:
+                captured, stream = capture_stderr, sys.stderr
+            draw_progress = not captured and wrapper.Wrapper().can_redraw(
+                stream
+            )
             if (
-                "--progress" not in cmdv
-                and "--no-progress" not in cmdv
+                command_name in ("fetch", "clone", "push")
                 and "--quiet" not in cmdv
                 and "-q" not in cmdv
             ):
-                if merge_output:
-                    captured, stream = capture_stdout, sys.stdout
-                else:
-                    captured, stream = capture_stderr, sys.stderr
-                if not captured and wrapper.Wrapper().can_redraw(stream):
-                    command.append("--progress")
-                else:
-                    command.append("--no-progress")
+                # By default git draws progress when its own stderr is a
+                # terminal.  That is wrong both ways for us: it misses the
+                # terminal when we pass its stderr on, and it draws on a
+                # terminal that cannot redraw.  So always say which we want.
+                command.append(
+                    "--progress" if draw_progress else "--no-progress"
+                )
+        if not draw_progress:
+            # git also draws progress whatever its stderr is, once a command
+            # takes a while: e.g. "Updating files" as a fast-forward merge
+            # checks files out, even with --quiet.  No option turns that off,
+            # but it never starts with this.  git before 2.25 does not know
+            # the variable, and draws as it did.
+            env["GIT_PROGRESS_DELAY"] = _NO_PROGRESS_DELAY
         command.extend(cmdv[1:])
 
         event_log = (

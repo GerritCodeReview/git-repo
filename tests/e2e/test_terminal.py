@@ -205,6 +205,42 @@ def test_progress(
     assert (client.top / "bar" / "f").read_text() == "bar"
 
 
+@pytest.mark.parametrize("tty,env,redraws", OUTPUTS)
+def test_slow_git_progress(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    env: Dict[str, str],
+    redraws: bool,
+) -> None:
+    """git draws no progress of its own accord where redraws do not work.
+
+    Without an option that asks for it, git still draws progress for what
+    takes it a while, wherever its output goes and even if it is to be quiet:
+    here, as a fast-forward merge checks the new manifest out.
+    """
+    host.create_repo("platform/foo", {"f": "foo"})
+    host.create_repo("platform/bar", {"f": "bar"})
+    foo = '<project name="platform/foo" path="foo" />'
+    bar = '<project name="platform/bar" path="bar" />'
+    host.create_manifest(harness.manifest_xml(foo))
+    client.init(host.manifest_url)
+    client.sync()
+    host.update_manifest(harness.manifest_xml(foo, bar))
+    client.env.update(env)
+    # Everything takes git a while with this.
+    client.env["GIT_PROGRESS_DELAY"] = "0"
+
+    sync = client.sync(tty=tty)
+
+    assert ("Updating files: " in sync.output) == redraws
+    if not redraws:
+        assert "\r" not in sync.output
+    # A terminal has but one stream.
+    assert tty or sync.stderr == ""
+    assert (client.top / "bar" / "f").read_text() == "bar"
+
+
 @pytest.mark.parametrize("tty,env,shows_color", OUTPUTS)
 def test_color(
     host: harness.GitHost,

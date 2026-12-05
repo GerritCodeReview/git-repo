@@ -19,7 +19,7 @@ import os
 import re
 import subprocess
 import sys
-from typing import Dict, List
+from typing import Dict, List, Optional
 import unittest
 from unittest import mock
 
@@ -234,44 +234,73 @@ def test_build_env_agent_session(
 
 
 @pytest.mark.parametrize(
-    "cmdv, kwargs, can_redraw, expected",
+    "cmdv, kwargs, can_redraw, expected, draws",
     (
         # repo tells git whether to draw progress ...
-        (["push"], {}, True, ["push", "--progress"]),
-        (["push"], {}, False, ["push", "--no-progress"]),
-        (["fetch", "origin"], {}, True, ["fetch", "--progress", "origin"]),
-        (["fetch", "origin"], {}, False, ["fetch", "--no-progress", "origin"]),
-        (["clone", "url"], {}, True, ["clone", "--progress", "url"]),
-        (["clone", "url"], {}, False, ["clone", "--no-progress", "url"]),
+        (["push"], {}, True, ["push", "--progress"], True),
+        (["push"], {}, False, ["push", "--no-progress"], False),
+        (["fetch", "x"], {}, True, ["fetch", "--progress", "x"], True),
+        (["fetch", "x"], {}, False, ["fetch", "--no-progress", "x"], False),
+        (["clone", "url"], {}, True, ["clone", "--progress", "url"], True),
+        (["clone", "url"], {}, False, ["clone", "--no-progress", "url"], False),
         # ... which is for the stream that git's stderr goes to ...
-        (["push"], {"capture_stdout": True}, True, ["push", "--progress"]),
-        (["push"], {"merge_output": True}, True, ["push", "--progress"]),
-        (["push"], {"merge_output": True}, False, ["push", "--no-progress"]),
+        (
+            ["push"],
+            {"capture_stdout": True},
+            True,
+            ["push", "--progress"],
+            True,
+        ),
+        (["push"], {"merge_output": True}, True, ["push", "--progress"], True),
+        (
+            ["push"],
+            {"merge_output": True},
+            False,
+            ["push", "--no-progress"],
+            False,
+        ),
         # ... but not if repo captures it ...
-        (["push"], {"capture_stderr": True}, True, ["push", "--no-progress"]),
+        (
+            ["push"],
+            {"capture_stderr": True},
+            True,
+            ["push", "--no-progress"],
+            False,
+        ),
         (
             ["push"],
             {"merge_output": True, "capture_stdout": True},
             True,
             ["push", "--no-progress"],
+            False,
         ),
         # ... unless the caller already did ...
-        (["push", "--progress"], {}, False, ["push", "--progress"]),
-        (["push", "--no-progress"], {}, True, ["push", "--no-progress"]),
-        (["fetch", "--quiet"], {}, True, ["fetch", "--quiet"]),
-        (["fetch", "-q"], {}, False, ["fetch", "-q"]),
-        # ... or the command has none.
-        (["status"], {}, True, ["status"]),
-        (["status"], {}, False, ["status"]),
+        (["push", "--progress"], {}, False, ["push", "--progress"], True),
+        (["push", "--no-progress"], {}, True, ["push", "--no-progress"], False),
+        # ... or wants git to be quiet ...
+        (["fetch", "--quiet"], {}, True, ["fetch", "--quiet"], True),
+        (["fetch", "-q"], {}, False, ["fetch", "-q"], False),
+        # ... or the command has no such option.
+        (["status"], {}, True, ["status"], True),
+        (["status"], {}, False, ["status"], False),
+        (["status"], {"capture_stderr": True}, True, ["status"], False),
     ),
 )
+@pytest.mark.parametrize("user_delay", (None, "0"))
 def test_progress_flag(
+    monkeypatch: pytest.MonkeyPatch,
     cmdv: List[str],
     kwargs: Dict[str, bool],
     can_redraw: bool,
     expected: List[str],
+    draws: bool,
+    user_delay: Optional[str],
 ) -> None:
     """git draws progress only where it is shown at once & can redraw."""
+    if user_delay is None:
+        monkeypatch.delenv("GIT_PROGRESS_DELAY", raising=False)
+    else:
+        monkeypatch.setenv("GIT_PROGRESS_DELAY", user_delay)
     _ = git_command.user_agent.git
     process = mock.MagicMock()
     process.stderr = io.BufferedReader(io.BytesIO(b""))
@@ -286,12 +315,17 @@ def test_progress_flag(
     assert popen.call_args[0][0] == ["git"] + expected
     merged = kwargs.get("merge_output")
     captured = kwargs.get("capture_stdout" if merged else "capture_stderr")
-    if cmdv == expected or captured:
+    if captured or "--progress" in cmdv or "--no-progress" in cmdv:
         mock_can_redraw.assert_not_called()
     else:
         mock_can_redraw.assert_called_once_with(
             sys.stdout if merged else sys.stderr
         )
+    # The progress that git draws without an option, for what takes a while,
+    # never starts where it is not to draw any.  Elsewhere, the delay that
+    # the user set stays.
+    delay = popen.call_args[1]["env"].get("GIT_PROGRESS_DELAY")
+    assert delay == (user_delay if draws else "2147483647")
 
 
 class GitCommandCaptureBytesTest(unittest.TestCase):
