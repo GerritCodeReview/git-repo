@@ -22,6 +22,7 @@ import pytest
 import color
 import platform_utils
 import repo_trace
+import wrapper
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -86,6 +87,19 @@ def smart_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TERM", "xterm")
 
 
+@pytest.fixture(autouse=True)
+def no_agent_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the tests out of an agent session, even if an agent runs them.
+
+    The tests that cover agent sessions set the variables themselves.
+    """
+    # Load the launcher here & not at import time, which is before
+    # session_tmp_home_dir() sets the home directory that the launcher reads.
+    names = ("REPO_NON_INTERACTIVE",) + wrapper.Wrapper().AGENT_ENV_VARS
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+
+
 # adapted from pytest-home 0.5.1
 def _set_home(monkeypatch, path: pathlib.Path):
     """
@@ -115,7 +129,11 @@ def session_tmp_home_dir(tmp_path_factory, monkeysession):
     Set home at session scope to take effect prior to
     ``test_wrapper.GitCheckoutTestCase.setUpClass``.
     """
-    return _set_home(monkeysession, tmp_path_factory.mktemp("home"))
+    path = _set_home(monkeysession, tmp_path_factory.mktemp("home"))
+    # Modules that were imported by now may have loaded the launcher, which
+    # reads the home directory as it loads.  Have it load again.
+    wrapper.Wrapper.cache_clear()
+    return path
 
 
 # adapted from pytest-home 0.5.1

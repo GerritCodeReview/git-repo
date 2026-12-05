@@ -179,6 +179,24 @@ class GitCommandStreamLogsTest(unittest.TestCase):
 
 
 @pytest.mark.parametrize(
+    "agent, term, expected",
+    (
+        (False, "xterm", "xterm"),
+        (False, "dumb", "dumb"),
+        (True, "xterm", "dumb"),
+    ),
+)
+def test_build_env_term(
+    monkeypatch: pytest.MonkeyPatch, agent: bool, term: str, expected: str
+) -> None:
+    """In an agent session, git is told that the terminal is dumb."""
+    monkeypatch.setenv("TERM", term)
+    if agent:
+        monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
+    assert git_command._build_env()["TERM"] == expected
+
+
+@pytest.mark.parametrize(
     "cmdv, kwargs, can_redraw, expected",
     (
         # repo tells git whether to draw progress ...

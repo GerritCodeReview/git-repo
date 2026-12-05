@@ -19,7 +19,7 @@ import os
 import re
 import subprocess
 import sys
-from typing import List, Optional
+from typing import Dict, List, Optional
 from unittest import mock
 
 import pytest
@@ -78,20 +78,78 @@ def git_checkout(tmp_path_factory) -> GitCheckout:
     yield GitCheckout(tempdir, rev_list)
 
 
+class TestIsAgentSession:
+    """Check is_agent_session behavior."""
+
+    @pytest.mark.parametrize(
+        "env, expected",
+        (
+            ({}, False),
+            # Agents say that they run the command ...
+            ({"AI_AGENT": "some-agent"}, True),
+            ({"ANTIGRAVITY_AGENT": "1"}, True),
+            ({"AI_AGENT": "0", "ANTIGRAVITY_AGENT": "1"}, True),
+            # ... in these variables only ...
+            ({"SOME_AGENT": "1"}, False),
+            # ... unless they say that they do not.
+            ({"AI_AGENT": ""}, False),
+            ({"AI_AGENT": "0"}, False),
+            ({"AI_AGENT": "false"}, False),
+            ({"AI_AGENT": "no"}, False),
+            ({"AI_AGENT": "off"}, False),
+            ({"AI_AGENT": "   "}, False),
+            ({"ANTIGRAVITY_AGENT": " False "}, False),
+            # repo's own switch goes first ...
+            ({"REPO_NON_INTERACTIVE": "1"}, True),
+            ({"REPO_NON_INTERACTIVE": "1", "AI_AGENT": "0"}, True),
+            ({"REPO_NON_INTERACTIVE": " Yes "}, True),
+            ({"REPO_NON_INTERACTIVE": "true"}, True),
+            ({"REPO_NON_INTERACTIVE": "on"}, True),
+            ({"REPO_NON_INTERACTIVE": "0"}, False),
+            ({"REPO_NON_INTERACTIVE": "0", "AI_AGENT": "some-agent"}, False),
+            ({"REPO_NON_INTERACTIVE": "off", "ANTIGRAVITY_AGENT": "1"}, False),
+            (
+                {"REPO_NON_INTERACTIVE": "false", "AI_AGENT": "some-agent"},
+                False,
+            ),
+            ({"REPO_NON_INTERACTIVE": "No", "AI_AGENT": "some-agent"}, False),
+            # ... if it says yes or no.
+            ({"REPO_NON_INTERACTIVE": ""}, False),
+            ({"REPO_NON_INTERACTIVE": "", "AI_AGENT": "some-agent"}, True),
+            ({"REPO_NON_INTERACTIVE": "nope"}, False),
+            ({"REPO_NON_INTERACTIVE": "nope", "AI_AGENT": "some-agent"}, True),
+        ),
+    )
+    def test_is_agent_session(
+        self,
+        repo_wrapper: wrapper.Wrapper,
+        monkeypatch: pytest.MonkeyPatch,
+        env: Dict[str, str],
+        expected: bool,
+    ) -> None:
+        """The environment says whether an agent runs the command."""
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        assert repo_wrapper.is_agent_session() is expected
+
+
 class TestCanRedraw:
     """Check can_redraw behavior."""
 
     @pytest.mark.parametrize("as_fd", [False, True])
     @pytest.mark.parametrize(
-        "isatty, term, paged, expected",
+        "isatty, term, paged, agent, expected",
         (
-            (True, "xterm", False, True),
-            (True, None, False, True),
-            (True, "dumb", False, False),
-            (False, "xterm", False, False),
+            (True, "xterm", False, False, True),
+            (True, None, False, False, True),
+            (True, "dumb", False, False, False),
+            (False, "xterm", False, False, False),
             # A pager stands in for the terminal it runs on.
-            (False, "xterm", True, True),
-            (False, "dumb", True, False),
+            (False, "xterm", True, False, True),
+            (False, "dumb", True, False, False),
+            # Agents get plain output on any terminal.
+            (True, "xterm", False, True, False),
+            (False, "xterm", True, True, False),
         ),
     )
     def test_can_redraw(
@@ -102,13 +160,16 @@ class TestCanRedraw:
         isatty: bool,
         term: Optional[str],
         paged: bool,
+        agent: bool,
         expected: bool,
     ) -> None:
-        """Only terminals that are not dumb can redraw."""
+        """Only terminals that are not dumb can redraw, and not for agents."""
         if term is None:
             monkeypatch.delenv("TERM", raising=False)
         else:
             monkeypatch.setenv("TERM", term)
+        if agent:
+            monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
         stream = mock.Mock()
         stream.isatty.return_value = isatty
         with mock.patch.object(os, "isatty", return_value=isatty) as os_isatty:
@@ -271,6 +332,43 @@ class TestRunGit:
         with pytest.raises(repo_wrapper.CloneFailure):
             repo_wrapper.run_git("--version-asdfasdf")
         repo_wrapper.run_git("--version-asdfasdf", check=False)
+
+    @pytest.mark.parametrize(
+        "agent, env, expected",
+        (
+            (False, None, None),
+            (False, {"TERM": "xterm", "X": "1"}, {"TERM": "xterm", "X": "1"}),
+            # git has to print plain output for agents too.
+            (True, {"TERM": "xterm", "X": "1"}, {"TERM": "dumb", "X": "1"}),
+            (True, {}, {"TERM": "dumb"}),
+        ),
+    )
+    def test_term(
+        self,
+        repo_wrapper: wrapper.Wrapper,
+        monkeypatch: pytest.MonkeyPatch,
+        agent: bool,
+        env: Optional[Dict[str, str]],
+        expected: Optional[Dict[str, str]],
+    ) -> None:
+        """In an agent session, git is told that the terminal is dumb."""
+        if agent:
+            monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
+        with mock.patch.object(repo_wrapper, "run_command") as run_command:
+            repo_wrapper.run_git("status", env=env)
+        assert run_command.call_args[1]["env"] == expected
+
+    def test_term_default_env(
+        self, repo_wrapper: wrapper.Wrapper, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """In an agent session, git gets the rest of the environment as is."""
+        monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
+        environ = dict(os.environ)
+        with mock.patch.object(repo_wrapper, "run_command") as run_command:
+            repo_wrapper.run_git("status")
+        assert run_command.call_args[1]["env"] == dict(environ, TERM="dumb")
+        # That is a copy: our own environment stays as it is.
+        assert dict(os.environ) == environ
 
 
 class TestParseGitVersion:
