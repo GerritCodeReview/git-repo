@@ -395,3 +395,94 @@ def test_init_mirror(host: harness.GitHost, client: harness.RepoClient) -> None:
 
         assert "repo mirror has been initialized in " in result.stdout
         assert NO_QUESTIONS not in result.output
+
+
+def _checkout_with_hook(
+    host: harness.GitHost, client: harness.RepoClient, hook_type: str
+) -> None:
+    """Sync a checkout whose manifest has a hook that nobody approved yet."""
+    hook = "def main(**kwargs):\n    print('the hook ran')\n"
+    host.create_repo("hooks", {f"{hook_type}.py": hook})
+    host.create_repo("platform/foo", {"f": "foo"})
+    host.create_manifest(
+        harness.manifest_xml(
+            '<project name="hooks" path="hooks" />',
+            '<project name="platform/foo" path="foo" />',
+            f'<repo-hooks in-project="hooks" enabled-list="{hook_type}" />',
+        )
+    )
+    client.init(host.manifest_url)
+    client.sync()
+
+
+@pytest.mark.parametrize("tty,env,person,agent", QUESTIONS)
+def test_sync_hook(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    env: Dict[str, str],
+    person: bool,
+    agent: bool,
+) -> None:
+    """`repo sync` only asks a person to approve the post-sync hook.
+
+    The hook is optional, so in an agent session it says that it skipped it.
+    """
+    _checkout_with_hook(host, client, "post-sync")
+    client.env.update(env)
+
+    result = client.sync(tty=tty, stdin="yes\n")
+
+    question = "Do you want to allow this script to run (yes/always/NO)? "
+    assert (question in result.stdout) == person
+    assert ("the hook ran\n" in result.stdout) == person
+    note = (
+        f"note: skipped the post-sync hook from {host.manifest_url}, "
+        f"because {NO_QUESTIONS}.\n"
+    )
+    assert (note in result.output) == agent
+    assert tty or note not in result.stdout
+
+    # An option means the same thing to everyone.
+    result = client.sync("--verify", tty=tty)
+    assert "the hook ran\n" in result.stdout
+    assert NO_QUESTIONS not in result.output
+
+
+@pytest.mark.parametrize("tty,env,person,agent", QUESTIONS)
+def test_upload_hook(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    env: Dict[str, str],
+    person: bool,
+    agent: bool,
+) -> None:
+    """`repo upload` needs approval for the pre-upload hook to go on.
+
+    Only a person is asked for it.  An agent session says which options
+    decide instead.
+    """
+    _checkout_with_hook(host, client, "pre-upload")
+    client.run("start", "topic", "foo")
+    (client.top / "foo" / "f").write_text("changed")
+    client.git("foo", "commit", "-q", "-a", "-m", "local change")
+    client.env.update(env)
+
+    result = client.run("upload", check=False, tty=tty, stdin="no\n")
+
+    assert result.returncode == 1
+    assert "the hook ran" not in result.output
+    question = "Do you want to allow this script to run (yes/always/NO)? "
+    assert (question in result.stdout) == person
+    stop = (
+        f"error: {NO_QUESTIONS}, so the pre-upload hook from "
+        f"{host.manifest_url} was not approved.\n"
+        "hint: Pass --verify to run the hook, or --no-verify to skip it.\n"
+    )
+    assert (stop in result.output) == agent
+    assert tty or stop not in result.stdout
+    assert "NonInteractiveError" not in result.output
+    # What everyone else gets, which names one of the options.
+    denied = "ERROR: You must allow the pre-upload hook or use --no-verify.\n"
+    assert (denied in result.output) == (not agent)
