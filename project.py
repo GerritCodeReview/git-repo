@@ -45,6 +45,7 @@ import platform_utils
 import progress
 import repo_logging
 import repo_trace
+import wrapper
 
 
 logger = repo_logging.RepoLogger(__file__)
@@ -3911,8 +3912,15 @@ class Project:
 
         if not verbose:
             cmd.append("--quiet")
-        if not quiet and sys.stdout.isatty():
+        # git's output is merged into stdout below, unless it is captured.
+        if (
+            not quiet
+            and not output_redir
+            and wrapper.Wrapper().can_redraw(sys.stdout)
+        ):
             cmd.append("--progress")
+        else:
+            cmd.append("--no-progress")
         if not self.worktree:
             cmd.append("--update-head-ok")
         cmd.append(name)
@@ -4193,8 +4201,10 @@ class Project:
         cmd = ["fetch"]
         if not verbose:
             cmd.append("--quiet")
-        if not quiet and sys.stdout.isatty():
+        if not quiet and wrapper.Wrapper().can_redraw(sys.stderr):
             cmd.append("--progress")
+        else:
+            cmd.append("--no-progress")
         if not self.worktree:
             cmd.append("--update-head-ok")
         cmd.append(bundle_dst)
@@ -4228,7 +4238,9 @@ class Project:
             "--netrc-optional",
             "--location",
         ]
-        if quiet:
+        # curl draws its progress meter wherever its stderr goes.  That is
+        # only the place for it when verbose, as the output is captured if not.
+        if quiet or not verbose or not wrapper.Wrapper().can_redraw(sys.stderr):
             cmd += ["--silent", "--show-error"]
         if os.path.exists(tmpPath):
             size = os.stat(tmpPath).st_size
@@ -5079,7 +5091,7 @@ class Project:
             # `worktree add` above just recreated.
             if self.sparse_paths:
                 self._ConfigureSparseCheckout(self.sparse_paths)
-                cmd = ["read-tree", "--reset", "-u", "-v", git_refs.HEAD]
+                cmd = _ReadTreeCommand()
                 if git_command.GitCommand(self, cmd).Wait() != 0:
                     raise error.GitError(
                         "Cannot initialize work tree for " + self.name,
@@ -5170,7 +5182,7 @@ class Project:
                         self.work_git.sparse_checkout("disable")
 
                     # Finish checking out the worktree.
-                    cmd = ["read-tree", "--reset", "-u", "-v", git_refs.HEAD]
+                    cmd = _ReadTreeCommand()
                     if git_command.GitCommand(self, cmd).Wait() != 0:
                         raise error.GitError(
                             "Cannot initialize work tree for " + self.name,
@@ -5989,9 +6001,11 @@ class SyncBuffer:
         return True
 
     def _PrintMessages(self):
-        if self._messages or self._pending_failures:
-            if os.isatty(2):
-                self.out.write(progress.CSI_ERASE_LINE)
+        # Clear the progress line, if there can be one, to write over it.
+        if (
+            self._messages or self._pending_failures
+        ) and wrapper.Wrapper().can_redraw(sys.stderr):
+            self.out.write(progress.CSI_ERASE_LINE)
             self.out.write("\r")
 
         for m in self._messages:
@@ -6001,6 +6015,16 @@ class SyncBuffer:
 
         self._messages = []
         self._pending_failures = []
+
+
+def _ReadTreeCommand() -> List[str]:
+    """Return the git command that checks out HEAD into a new work tree."""
+    cmd = ["read-tree", "--reset", "-u"]
+    # With -v, git draws progress wherever its stderr goes.
+    if wrapper.Wrapper().can_redraw(sys.stderr):
+        cmd.append("-v")
+    cmd.append(git_refs.HEAD)
+    return cmd
 
 
 @functools.lru_cache(maxsize=None)

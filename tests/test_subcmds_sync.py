@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -51,6 +52,7 @@ import manifest_xml
 import progress
 from project import SyncNetworkHalfResult
 from subcmds import sync
+import wrapper
 
 
 @pytest.mark.parametrize(
@@ -1624,6 +1626,44 @@ class Chunksize(unittest.TestCase):
         self.assertEqual(sync._chunksize(2800, 32), 32)
         self.assertEqual(sync._chunksize(2800, 64), 32)
         self.assertEqual(sync._chunksize(2800, 128), 21)
+
+
+@pytest.mark.parametrize(
+    "stdout_redraws, stderr_redraws, start",
+    (
+        (True, True, "\r"),
+        # The progress line is on stderr, and the message on stdout.
+        (True, False, ""),
+        (False, True, ""),
+        (False, False, ""),
+    ),
+)
+def test_set_precious_objects_state_message(
+    capsys: pytest.CaptureFixture,
+    stdout_redraws: bool,
+    stderr_redraws: bool,
+    start: str,
+) -> None:
+    """The message only starts over the progress line if there can be one."""
+    project = mock.MagicMock(use_git_worktrees=False, UseAlternates=False)
+    project.name = "platform/foo"
+    project.RelPath.return_value = "foo"
+    project.manifest.GetProjectsWithName.return_value = [project, project]
+    project.config.GetBoolean.return_value = False
+    opt = mock.Mock(quiet=False, this_manifest_only=False)
+
+    with mock.patch.object(
+        wrapper.Wrapper(),
+        "can_redraw",
+        side_effect=lambda stream: (
+            stdout_redraws if stream is sys.stdout else stderr_redraws
+        ),
+    ):
+        sync.Sync._SetPreciousObjectsState(project, opt)
+
+    assert capsys.readouterr().out == (
+        f"{start}foo: Shared project platform/foo found, disabling pruning.\n"
+    )
 
 
 class GetPreciousObjectsState(unittest.TestCase):

@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+from typing import List, Optional
 from unittest import mock
 
 import pytest
@@ -75,6 +76,91 @@ def git_checkout(tmp_path_factory) -> GitCheckout:
         cwd=tempdir,
     )
     yield GitCheckout(tempdir, rev_list)
+
+
+class TestCanRedraw:
+    """Check can_redraw behavior."""
+
+    @pytest.mark.parametrize("as_fd", [False, True])
+    @pytest.mark.parametrize(
+        "isatty, term, paged, expected",
+        (
+            (True, "xterm", False, True),
+            (True, None, False, True),
+            (True, "dumb", False, False),
+            (False, "xterm", False, False),
+            # A pager stands in for the terminal it runs on.
+            (False, "xterm", True, True),
+            (False, "dumb", True, False),
+        ),
+    )
+    def test_can_redraw(
+        self,
+        repo_wrapper: wrapper.Wrapper,
+        monkeypatch: pytest.MonkeyPatch,
+        as_fd: bool,
+        isatty: bool,
+        term: Optional[str],
+        paged: bool,
+        expected: bool,
+    ) -> None:
+        """Only terminals that are not dumb can redraw."""
+        if term is None:
+            monkeypatch.delenv("TERM", raising=False)
+        else:
+            monkeypatch.setenv("TERM", term)
+        stream = mock.Mock()
+        stream.isatty.return_value = isatty
+        with mock.patch.object(os, "isatty", return_value=isatty) as os_isatty:
+            result = repo_wrapper.can_redraw(2 if as_fd else stream, paged)
+        assert result is expected
+        # Each kind of stream is asked in its own way.
+        assert not (stream.isatty.called if as_fd else os_isatty.called)
+
+
+class TestFetch:
+    """Check _Fetch behavior."""
+
+    @pytest.mark.parametrize(
+        "quiet, verbose, can_redraw, flags, stderr",
+        (
+            (False, False, True, ["--quiet", "--progress"], None),
+            (False, True, True, ["--progress"], None),
+            (
+                False,
+                False,
+                False,
+                ["--quiet", "--no-progress"],
+                subprocess.PIPE,
+            ),
+            (False, True, False, ["--no-progress"], None),
+            (True, False, True, ["--quiet", "--no-progress"], subprocess.PIPE),
+        ),
+    )
+    def test_progress(
+        self,
+        repo_wrapper: wrapper.Wrapper,
+        quiet: bool,
+        verbose: bool,
+        can_redraw: bool,
+        flags: List[str],
+        stderr: Optional[int],
+    ) -> None:
+        """git draws progress unless repo is quiet or stderr cannot redraw."""
+        with mock.patch.object(
+            repo_wrapper, "can_redraw", return_value=can_redraw
+        ) as mock_can_redraw, mock.patch.object(
+            repo_wrapper, "run_git"
+        ) as run_git:
+            repo_wrapper._Fetch("url", "/dst", "origin", quiet, verbose)
+        args, kwargs = run_git.call_args
+        assert list(args[: 1 + len(flags)]) == ["fetch"] + flags
+        assert args[1 + len(flags)] == "origin"
+        assert kwargs["stderr"] == stderr
+        if quiet:
+            mock_can_redraw.assert_not_called()
+        else:
+            mock_can_redraw.assert_called_once_with(sys.stderr)
 
 
 class TestRepoWrapper:

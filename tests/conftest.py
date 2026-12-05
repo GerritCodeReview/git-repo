@@ -75,6 +75,17 @@ def restore_default_coloring() -> None:
     color.SetDefaultColoring("never")
 
 
+@pytest.fixture(autouse=True)
+def smart_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the tests the same terminal type wherever they run.
+
+    repo prints plain output on a dumb terminal, and developers do run the
+    tests on those (e.g. in an Emacs shell buffer).  The tests that cover dumb
+    terminals set TERM themselves.
+    """
+    monkeypatch.setenv("TERM", "xterm")
+
+
 # adapted from pytest-home 0.5.1
 def _set_home(monkeypatch, path: pathlib.Path):
     """
