@@ -15,8 +15,13 @@
 """Tests for the E2E harness helpers themselves."""
 
 import http.client
+import os
 from pathlib import Path
-from typing import Mapping, Tuple
+import signal
+import subprocess
+import sys
+import time
+from typing import Mapping, Optional, Tuple
 import urllib.parse
 
 import harness
@@ -209,3 +214,324 @@ def test_client_config(tmp_path: Path) -> None:
     assert client.config("repo", "a.unset") is None
     with pytest.raises(AssertionError, match="failed in not-a-repo"):
         client.config("not-a-repo", "a.key")
+
+
+@pytest.mark.parametrize(
+    "name,host_value,expected",
+    [
+        ("TERM", "dumb", "xterm"),
+        ("GIT_PAGER", "less", "cat"),
+        ("PAGER", "more", None),
+        ("LESS", "-R", None),
+        ("GIT_EDITOR", "vi", ":"),
+        ("VISUAL", "vi", None),
+        ("EDITOR", "vi", None),
+        ("COLUMNS", "200", None),
+        ("LINES", "50", None),
+    ],
+)
+def test_clean_environ_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    host_value: str,
+    expected: Optional[str],
+) -> None:
+    """The developer's terminal, pager & editor do not reach the commands."""
+    monkeypatch.setenv(name, host_value)
+    assert harness.clean_environ().get(name) == expected
+
+
+needs_pty = pytest.mark.skipif(
+    not harness.HAS_PTY, reason="pseudo-terminals are required"
+)
+
+
+def _python_on_terminal(
+    tmp_path: Path, script: str, stdin: bytes = b""
+) -> Tuple[int, bytes]:
+    """Run the Python `script` with `harness.run_on_terminal`."""
+    return harness.run_on_terminal(
+        [sys.executable, "-c", script],
+        tmp_path,
+        harness.clean_environ(),
+        stdin=stdin,
+    )
+
+
+@needs_pty
+@pytest.mark.parametrize(
+    "script,stdin,expected",
+    [
+        pytest.param(
+            "import os; print([os.isatty(fd) for fd in range(3)])",
+            b"",
+            (0, b"[True, True, True]\r\n"),
+            id="all-streams-are-terminals",
+        ),
+        pytest.param(
+            "import sys;"
+            "print('out1', flush=True);"
+            "print('err', file=sys.stderr, flush=True);"
+            "print('out2')",
+            b"",
+            (0, b"out1\r\nerr\r\nout2\r\n"),
+            id="stdout-and-stderr-in-order",
+        ),
+        pytest.param(
+            "print(input('name? ').upper())",
+            b"repo\n",
+            (0, b"name? REPO\r\n"),
+            id="typed-input-is-not-echoed",
+        ),
+        pytest.param(
+            # More than a terminal buffers, ended by Ctrl-D (end of file).
+            "import sys; print(sum(len(line) for line in sys.stdin))",
+            (b"x" * 99 + b"\n") * 500 + b"\x04",
+            (0, b"50000\r\n"),
+            id="long-input",
+        ),
+        pytest.param(
+            "import os; print(os.get_terminal_size())",
+            b"",
+            (0, b"os.terminal_size(columns=80, lines=24)\r\n"),
+            id="has-a-size",
+        ),
+        pytest.param(
+            "import os\n"
+            "try:\n"
+            "    os.open('/dev/tty', os.O_RDWR)\n"
+            "except OSError:\n"
+            "    print('no /dev/tty')\n",
+            b"",
+            (0, b"no /dev/tty\r\n"),
+            id="no-controlling-terminal",
+        ),
+        pytest.param(
+            "import os, time;"
+            "print('bye', flush=True);"
+            "os.closerange(0, 3);"
+            "time.sleep(0.5);"
+            "os._exit(3)",
+            b"",
+            (3, b"bye\r\n"),
+            id="exits-after-closing-the-terminal",
+        ),
+        pytest.param(
+            "print('bye')",
+            b"unread\n" * 10000,
+            (0, b"bye\r\n"),
+            id="exits-without-reading-input",
+        ),
+    ],
+)
+def test_run_on_terminal(
+    tmp_path: Path,
+    script: str,
+    stdin: bytes,
+    expected: Tuple[int, bytes],
+) -> None:
+    """Commands see a terminal & the harness sees what it displayed."""
+    assert _python_on_terminal(tmp_path, script, stdin) == expected
+
+
+@needs_pty
+@pytest.mark.parametrize(
+    "script,expected",
+    [
+        pytest.param("input('name? ')", b"name? ", id="waits-for-input"),
+        pytest.param(
+            "import time\n"
+            "while True:\n"
+            "    print('x', end='', flush=True)\n"
+            "    time.sleep(0.01)\n",
+            b"xxx",
+            id="keeps-printing",
+        ),
+        pytest.param(
+            "import os, time;"
+            "print('bye', flush=True);"
+            "os.closerange(0, 3);"
+            "time.sleep(60)",
+            b"bye\r\n",
+            id="closed-the-terminal",
+        ),
+    ],
+)
+def test_run_on_terminal_timeout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    script: str,
+    expected: bytes,
+) -> None:
+    """A command that does not exit is killed, however it spends its time."""
+    monkeypatch.setattr(harness, "COMMAND_TIMEOUT", 2)
+    script = f"import os; print(os.getpid(), flush=True)\n{script}"
+    with pytest.raises(subprocess.TimeoutExpired) as excinfo:
+        _python_on_terminal(tmp_path, script)
+    pid, _, output = excinfo.value.output.partition(b"\r\n")
+    assert output.startswith(expected)
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid), 0)
+
+
+@needs_pty
+def test_run_on_terminal_background_process(tmp_path: Path) -> None:
+    """A process that outlives the command does not block the harness.
+
+    It is in a session of its own, as a daemon is, so the harness does not kill
+    it with the rest of what the command started, and it has the terminal open.
+    """
+    script = (
+        "import subprocess, sys;"
+        "child = subprocess.Popen("
+        "    [sys.executable, '-c', 'import time; time.sleep(60)'],"
+        "    start_new_session=True);"
+        "print(child.pid)"
+    )
+    start = time.monotonic()
+    returncode, output = _python_on_terminal(tmp_path, script)
+    elapsed = time.monotonic() - start
+    os.kill(int(output), signal.SIGKILL)
+    assert returncode == 0
+    assert elapsed < 30
+
+
+# Keeps the FIFO named on its command line open for as long as it lives, and
+# prints a line once it has it open.
+_HOLD_FIFO = (
+    "import sys, time\n"
+    "with open(sys.argv[1], 'w'):\n"
+    "    print('open', flush=True)\n"
+    "    time.sleep(60)\n"
+)
+
+
+def _has_no_writer(fifo: int, timeout: float = 10) -> bool:
+    """Whether no process has a FIFO open for writing, within `timeout`.
+
+    `fifo` is the non-blocking read end.  A process that is killed closes the
+    FIFO at once, even before anything reaps the process.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            # The end of the file: no process is left to write more.
+            return os.read(fifo, 1) == b""
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.01)
+
+
+@needs_pty
+@pytest.mark.parametrize(
+    "times_out",
+    [
+        pytest.param(
+            False,
+            marks=pytest.mark.skipif(
+                not hasattr(os, "waitid"),
+                reason="cannot tell that a command exited without reaping it",
+            ),
+            id="command-exits",
+        ),
+        pytest.param(True, id="command-times-out"),
+    ],
+)
+def test_run_on_terminal_kills_process_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, times_out: bool
+) -> None:
+    """Nothing that a command leaves running in its process group survives."""
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    # The command only goes on once its child has the FIFO open.
+    script = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen(\n"
+        f"    [sys.executable, '-c', {_HOLD_FIFO!r}, {str(fifo)!r}],\n"
+        "    stdout=subprocess.PIPE,\n"
+        ")\n"
+        "child.stdout.readline()\n"
+    )
+    reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if times_out:
+            monkeypatch.setattr(harness, "COMMAND_TIMEOUT", 2)
+            with pytest.raises(subprocess.TimeoutExpired):
+                _python_on_terminal(tmp_path, f"{script}time.sleep(60)\n")
+        else:
+            assert _python_on_terminal(tmp_path, script)[0] == 0
+        assert _has_no_writer(reader)
+    finally:
+        os.close(reader)
+
+
+def _user_config(client: harness.RepoClient, *args: str) -> str:
+    """Run `git config` on the user-level config of `client`."""
+    gitconfig = Path(client.env["HOME"]) / ".gitconfig"
+    return harness.run_git("config", "--file", str(gitconfig), *args)
+
+
+@needs_pty
+@pytest.mark.parametrize(
+    "answer,expected",
+    [
+        ("y", "auto"),
+        ("n", ""),
+    ],
+)
+def test_run_tty(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    answer: str,
+    expected: str,
+) -> None:
+    """`RepoClient.run(tty=True)` runs repo on a terminal.
+
+    `repo init` only asks its setup questions on a terminal: here, whether to
+    enable color, as the user has an identity but no color setting.
+    """
+    host.create_manifest(harness.manifest_xml())
+    _user_config(client, "--unset", "color.ui")
+    question = "Enable color display in this user account (y/N)? "
+
+    result = client.init(host.manifest_url, stdin=f"{answer}\n")
+    assert question not in result.output
+
+    result = client.init(host.manifest_url, tty=True, stdin=f"{answer}\n")
+    assert question in result.stdout
+    assert "\r\n" not in result.stdout
+    assert result.stderr == ""
+    assert (
+        _user_config(client, "--default", "", "--get", "color.ui") == expected
+    )
+
+
+@pytest.mark.parametrize("tty", [pytest.param(True, marks=needs_pty), False])
+@pytest.mark.parametrize(
+    "answer,returncode",
+    [
+        ("y", 0),
+        ("n", 1),
+    ],
+)
+def test_run_stdin(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    answer: str,
+    returncode: int,
+) -> None:
+    """`RepoClient.run(stdin=...)` answers repo, typed or piped.
+
+    repo asks before it runs a command in place of a misspelled one, with or
+    without a terminal.
+    """
+    host.create_manifest(harness.manifest_xml())
+    client.init(host.manifest_url)
+    _user_config(client, "help.autocorrect", "prompt")
+
+    result = client.run("versoin", tty=tty, stdin=f"{answer}\n", check=False)
+    assert "Run 'version' instead [y/N]? " in result.output
+    assert result.returncode == returncode
+    assert ("repo launcher version" in result.output) == (answer == "y")
