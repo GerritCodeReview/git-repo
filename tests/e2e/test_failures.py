@@ -61,6 +61,8 @@ def test_missing_project(
     # The failing fetch & git's reason are reported either way.
     assert "on platform/missing failed" in result.output
     assert "not found" in result.output
+    # So is what the worker that fetched it said along the way.
+    assert "platform/missing: sleeping " in result.stderr
     assert not (client.top / "missing").exists()
     # Repo requested the missing project (it's a 404, not a client bug).
     assert {r.status for r in host.requests_for("platform/missing")} == {404}

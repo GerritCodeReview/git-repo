@@ -114,6 +114,8 @@ class Progress:
 
         # Save the last message for displaying on refresh.
         self._last_msg = None
+        # Whether there is a progress line now, for a message to replace.
+        self._drawn = False
         self._show_elapsed = show_elapsed
         self._update_event = _threading.Event()
         self._update_thread = _threading.Thread(
@@ -121,13 +123,17 @@ class Progress:
         )
         self._update_thread.daemon = True
 
-        if not quiet and show_elapsed:
+        if show_elapsed and self._drawing():
             self._update_thread.start()
 
     def update_total(self, new_total):
         """Updates the total if the new total is larger."""
         if new_total > self._total:
             self._total = new_total
+
+    def _drawing(self) -> bool:
+        """Whether the progress line is drawn at all."""
+        return _TTY and not repo_trace.IsTraceToStderr() and not self._quiet
 
     def _update_loop(self):
         while True:
@@ -168,7 +174,7 @@ class Progress:
             msg = self._last_msg
         self._last_msg = msg
 
-        if not _TTY or repo_trace.IsTraceToStderr() or self._quiet:
+        if not self._drawing():
             return
 
         elapsed_sec = time.time() - self._start
@@ -178,6 +184,7 @@ class Progress:
             else:
                 return
 
+        self._drawn = True
         if self._total <= 0:
             self._write(
                 "%s: %d,%s" % (self._title, self._done, CSI_ERASE_LINE_AFTER)
@@ -209,27 +216,26 @@ class Progress:
             )
 
     def display_message(self, msg):
-        """Clears the current progress line and prints a message above it.
+        """Prints a message without garbling the progress line.
 
-        The progress bar is then redrawn on the next line.
+        The message replaces the current progress line, if there is one, and
+        the progress line is then redrawn below it.
         """
-        if not _TTY or repo_trace.IsTraceToStderr() or self._quiet:
-            return
-
-        # Erase the current line, print the message with a newline,
-        # and then immediately redraw the progress bar on the new line.
-        _STDERR.write("\r" + CSI_ERASE_LINE)
-        _STDERR.write(msg + "\n")
+        erase = "\r" + CSI_ERASE_LINE if self._drawn else ""
+        _STDERR.write(f"{erase}{msg}\n")
         _STDERR.flush()
-        self.update(inc=0)
+        if self._drawn:
+            self.update(inc=0)
 
     def end(self):
         if self._ended:
             return
         self._ended = True
+        # The last progress line, below, ends with a newline.
+        self._drawn = False
 
         self._update_event.set()
-        if not _TTY or repo_trace.IsTraceToStderr() or self._quiet:
+        if not self._drawing():
             return
 
         duration = duration_str(time.time() - self._start)
