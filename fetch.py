@@ -14,12 +14,14 @@
 
 """This module contains functions used to fetch files from various sources."""
 
+import os
 import subprocess
 import sys
 import urllib.parse
 import urllib.request
 
 import error
+import wrapper
 
 
 class FetchFileError(error.RepoExitError):
@@ -35,10 +37,18 @@ def fetch_file(url, verbose=False):
     scheme = urllib.parse.urlparse(url).scheme
     if scheme == "gs":
         cmd = ["gcloud", "storage", "cat", url]
+        env = None
+        if wrapper.Wrapper().is_agent_session():
+            # Nobody is there to answer gcloud, so it must not ask.
+            env = dict(os.environ, CLOUDSDK_CORE_DISABLE_PROMPTS="1")
         errors = []
         try:
             result = subprocess.run(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=True,
+                env=env,
             )
             if result.stderr and verbose:
                 print(
