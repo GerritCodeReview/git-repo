@@ -253,6 +253,9 @@ def _build_env(
 
     env = _get_basic_env()
 
+    if wrapper.Wrapper().is_agent_session():
+        # git prints plain output on a dumb terminal, as repo does for agents.
+        env["TERM"] = "dumb"
     if disable_editor:
         env["GIT_EDITOR"] = ":"
     if ssh_proxy:
