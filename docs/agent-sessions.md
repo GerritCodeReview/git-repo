@@ -1,9 +1,10 @@
 # repo and AI coding agents
 
 AI coding agents run repo the way people do, often on a terminal.  But nobody
-is there to quit a pager or to read progress as it happens, and progress gets
-in the way of the result that the agent is after.  So when an agent runs repo,
-repo adapts.  A command that an agent runs is said to be in an *agent session*.
+is there to answer a question, to quit a pager or to read progress as it
+happens, and progress gets in the way of the result that the agent is after.
+So when an agent runs repo, repo adapts.  A command that an agent runs is said
+to be in an *agent session*.
 
 [TOC]
 
@@ -54,6 +55,36 @@ every other way too.  For one, git only starts an editor there if `GIT_EDITOR`,
 repo starts no pager, as nobody is there to page through the output or to quit
 the pager.  That goes for `--paginate` too, as it does when the output is not
 a terminal.
+
+### No questions
+
+repo asks no questions, as nobody is there to answer them, and it never answers
+one itself.  Where it would ask a person, it does one of two things:
+
+*   **It stops**, if the command cannot go on without the answer.  It says what
+    it did not do and what to do about that, such as the option to pass, and it
+    exits with status 1:
+
+    ```
+    error: repo does not ask questions in an agent session, so nothing was initialized.
+    hint: --config-name asks for a name and an email.  Leave it out, and set user.name and user.email with `git config --global` instead.
+    ```
+
+*   **It skips the question**, if the question is optional.  It says so in one
+    line and carries on:
+
+    ```
+    note: skipped the color question, because repo does not ask questions in an agent session.
+    ```
+
+These lines go to stderr, and they all have the words `repo does not ask
+questions in an agent session`.  A terminal makes no difference here: an agent
+session gets them with and without one.
+
+| Command                   | Question                 | In an agent session |
+|---------------------------|--------------------------|---------------------|
+| `repo init`               | Name, email and color    | Skips them          |
+| `repo init --config-name` | Name and email           | Stops               |
 
 
 [variable proposed for all agents]: https://github.com/agentsmd/agents.md/issues/136
