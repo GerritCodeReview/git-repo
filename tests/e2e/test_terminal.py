@@ -16,6 +16,7 @@
 
 import contextlib
 import http.server
+import json
 from pathlib import Path
 import threading
 from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
@@ -861,3 +862,76 @@ def test_http_sign_in(
     assert tty or stop not in result.stdout
     assert "NonInteractiveError" not in result.output
     assert "User: " not in result.output
+
+
+def _trace2_sessions(logs: Path) -> Dict[str, List[Dict[str, Any]]]:
+    """Return the trace2 events in the files of `logs`, by session ID."""
+    sessions: Dict[str, List[Dict[str, Any]]] = {}
+    for path in logs.iterdir():
+        for line in path.read_text().splitlines():
+            event = json.loads(line)
+            sessions.setdefault(event["sid"], []).append(event)
+    return sessions
+
+
+@pytest.mark.parametrize(
+    "args, logged",
+    (
+        pytest.param(["rebase", "--interactive"], True, id="command"),
+        # repo logs the commands that it starts, and none starts here.
+        pytest.param(["statu"], False, id="mistyped-command"),
+    ),
+)
+def test_trace2_log(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tmp_path: Path,
+    args: List[str],
+    logged: bool,
+) -> None:
+    """The trace2 logs have what tells agent sessions apart.
+
+    repo logs the one error name of all the stops at a question.  git logs
+    the environment variables that it is set to, which can say who ran a
+    command, for the git commands that repo runs.
+    """
+    host.create_manifest(harness.manifest_xml())
+    client.init(host.manifest_url)
+    logs = tmp_path / "trace2"
+    logs.mkdir()
+    # Where git & repo are to log, and what git is to log of the environment.
+    for name, value in (("eventTarget", str(logs)), ("envVars", "AI_AGENT")):
+        harness.run_git(
+            "config", "--file", _user_config(client), f"trace2.{name}", value
+        )
+    client.env["AI_AGENT"] = "some-agent"
+
+    result = client.run(*args, check=False)
+
+    assert result.returncode == 1
+    assert f"error: {NO_QUESTIONS}, so " in result.stderr
+    sessions = _trace2_sessions(logs)
+    # A session ID is the IDs of a process & of its ancestors, joined by "/".
+    repo_sids = [x for x in sessions if x.split("/")[-1].startswith("repo-")]
+    assert len(repo_sids) == int(logged)
+    errors = [
+        event["msg"]
+        for sid in repo_sids
+        for event in sessions[sid]
+        if event["event"] == "error"
+    ]
+    assert errors == (
+        ["RepoErrorEvent:RepoExitError:NonInteractiveError"] if logged else []
+    )
+    # git says who ran each of its commands, which the launcher & repo both
+    # run, and which are all part of one session.
+    git_sids = [x for x in sessions if x not in repo_sids]
+    assert git_sids
+    for sid in git_sids:
+        agents = [
+            event["value"]
+            for event in sessions[sid]
+            if event["event"] == "def_param" and event["param"] == "AI_AGENT"
+        ]
+        assert agents == ["some-agent"], sid
+    assert len({x.split("/")[0] for x in sessions}) == 1
