@@ -22,6 +22,7 @@ import pytest
 
 import progress
 import repo_trace
+import wrapper
 
 
 # What the tests below draw, as regular expressions.
@@ -30,7 +31,7 @@ _DONE = r"\rSyncing:  50% \(1/2\), done in [0-9.]+s\x1b\[K\n"
 
 
 @pytest.mark.parametrize(
-    "tty, quiet, trace_to_stderr, expected",
+    "can_redraw, quiet, trace_to_stderr, expected",
     (
         # The message takes the place of the progress line, which moves down.
         pytest.param(
@@ -38,17 +39,17 @@ _DONE = r"\rSyncing:  50% \(1/2\), done in [0-9.]+s\x1b\[K\n"
             False,
             False,
             _HALF + r"\r\x1b\[2Knote\n" + _HALF + _DONE,
-            id="terminal",
+            id="redraws",
         ),
         # Nothing draws progress here, but the message is still printed.
-        pytest.param(False, False, False, r"note\n", id="no-terminal"),
+        pytest.param(False, False, False, r"note\n", id="no-redraws"),
         pytest.param(True, True, False, r"note\n", id="quiet"),
         pytest.param(True, False, True, r"note\n", id="trace-to-stderr"),
     ),
 )
 def test_display_message(
     monkeypatch: pytest.MonkeyPatch,
-    tty: bool,
+    can_redraw: bool,
     quiet: bool,
     trace_to_stderr: bool,
     expected: str,
@@ -56,16 +57,19 @@ def test_display_message(
     """Messages are printed whether or not progress is drawn around them."""
     stderr = io.StringIO()
     monkeypatch.setattr(progress, "_STDERR", stderr)
-    monkeypatch.setattr(progress, "_TTY", tty)
 
     with mock.patch.object(
         repo_trace, "IsTraceToStderr", return_value=trace_to_stderr
-    ):
+    ), mock.patch.object(
+        wrapper.Wrapper(), "can_redraw", return_value=can_redraw
+    ) as mock_can_redraw:
         pm = progress.Progress("Syncing", 2, delay=False, quiet=quiet)
         pm.update(msg="foo")
         pm.display_message("note")
         pm.end()
 
+    # Progress goes to stderr, so that is the stream that has to redraw.
+    mock_can_redraw.assert_called_once_with(stderr)
     assert re.fullmatch(expected, stderr.getvalue()), repr(stderr.getvalue())
 
 
@@ -82,39 +86,40 @@ def test_display_message_without_progress_line(
     """Messages only replace a progress line that is there."""
     stderr = io.StringIO()
     monkeypatch.setattr(progress, "_STDERR", stderr)
-    monkeypatch.setattr(progress, "_TTY", True)
 
-    pm = progress.Progress("Syncing", 2, delay=delay)
-    pm.update(msg="foo")
-    if ended:
-        pm.end()
-    pm.display_message("note")
+    with mock.patch.object(wrapper.Wrapper(), "can_redraw", return_value=True):
+        pm = progress.Progress("Syncing", 2, delay=delay)
+        pm.update(msg="foo")
+        if ended:
+            pm.end()
+        pm.display_message("note")
 
     assert re.fullmatch(expected, stderr.getvalue()), repr(stderr.getvalue())
 
 
 @pytest.mark.parametrize(
-    "tty, quiet, trace_to_stderr, expected",
+    "can_redraw, quiet, trace_to_stderr, expected",
     (
-        pytest.param(True, False, False, True, id="terminal"),
-        pytest.param(False, False, False, False, id="no-terminal"),
+        pytest.param(True, False, False, True, id="redraws"),
+        pytest.param(False, False, False, False, id="no-redraws"),
         pytest.param(True, True, False, False, id="quiet"),
         pytest.param(True, False, True, False, id="trace-to-stderr"),
     ),
 )
 def test_elapsed_time_thread(
     monkeypatch: pytest.MonkeyPatch,
-    tty: bool,
+    can_redraw: bool,
     quiet: bool,
     trace_to_stderr: bool,
     expected: bool,
 ) -> None:
     """The thread that redraws the elapsed time only runs if it is drawn."""
     monkeypatch.setattr(progress, "_STDERR", io.StringIO())
-    monkeypatch.setattr(progress, "_TTY", tty)
 
     with mock.patch.object(
         repo_trace, "IsTraceToStderr", return_value=trace_to_stderr
+    ), mock.patch.object(
+        wrapper.Wrapper(), "can_redraw", return_value=can_redraw
     ):
         pm = progress.Progress("Syncing", 2, quiet=quiet, show_elapsed=True)
         try:

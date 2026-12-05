@@ -25,12 +25,12 @@ except ImportError:
     import dummy_threading as _threading
 
 import repo_trace
+import wrapper
 
 
 # Capture the original stderr stream. We use this exclusively for progress
 # updates to ensure we talk to the terminal even if stderr is redirected.
 _STDERR = sys.stderr
-_TTY = _STDERR.isatty()
 
 # This will erase all content in the current line (wherever the cursor is).
 # It does not move the cursor, so this is usually followed by \r to move to
@@ -104,7 +104,9 @@ class Progress:
         self._start = time.time()
         self._show = not delay
         self._units = units
-        self._elide = elide and _TTY
+        # Progress is drawn by redrawing a line, so there is none without this.
+        self._can_redraw = wrapper.Wrapper().can_redraw(_STDERR)
+        self._elide = elide and self._can_redraw
         self._quiet = quiet
         self._ended = False
 
@@ -131,7 +133,11 @@ class Progress:
 
     def _drawing(self) -> bool:
         """Whether the progress line is drawn at all."""
-        return _TTY and not repo_trace.IsTraceToStderr() and not self._quiet
+        return (
+            self._can_redraw
+            and not repo_trace.IsTraceToStderr()
+            and not self._quiet
+        )
 
     def _update_loop(self):
         while True:

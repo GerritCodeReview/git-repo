@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import os
 import sys
 from typing import Optional
 
 import pager
+import wrapper
 
 
 COLORS = {
@@ -89,8 +89,8 @@ class _CheckConsoleSentinel:
     """Sentinel for checking console coloring."""
 
 
-# Placholder value that indicates we need to check if the user is in an
-# interactive terminal session to determine if we turn on color or not.
+# Placeholder value that indicates we need to check if the output goes to a
+# terminal that shows color to determine if we turn on color or not.
 _CHECK_CONSOLE = _CheckConsoleSentinel()
 
 # https://git-scm.com/docs/git-config#Documentation/git-config.txt-colorui
@@ -135,7 +135,7 @@ class Coloring:
 
         self._on = _CONFIG_TO_COLOR_SETTING.get(on, _CHECK_CONSOLE)
         if self._on is _CHECK_CONSOLE:
-            self._on = pager.active or os.isatty(1)
+            self._on = wrapper.Wrapper().can_redraw(1, paged=pager.active)
 
     def redirect(self, out):
         self._out = out

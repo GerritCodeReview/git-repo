@@ -1654,9 +1654,13 @@ later is required to fix a server side protocol bug.
             )
             if expected:
                 if not opt.quiet:
+                    # Start over the progress line, if there can be one.
+                    start = (
+                        "\r" if wrapper.Wrapper().can_redraw(sys.stdout) else ""
+                    )
                     print(
-                        "\r%s: Shared project %s found, disabling pruning."
-                        % (relpath, project.name)
+                        f"{start}{relpath}: Shared project {project.name} "
+                        "found, disabling pruning."
                     )
 
                 if git_command.git_require((2, 7, 0)):
