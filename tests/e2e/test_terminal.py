@@ -41,6 +41,8 @@ class Where(NamedTuple):
     redraws: bool
     # Whether repo may wait for a person, e.g. to quit a pager.
     person: bool
+    # Whether repo says that it does not ask questions, where it has some.
+    agent: bool = False
 
 
 WHERE = [
@@ -54,6 +56,7 @@ WHERE = [
         {"REPO_NON_INTERACTIVE": "1"},
         redraws=False,
         person=False,
+        agent=True,
     ),
     Where(
         "agent-AI_AGENT",
@@ -61,6 +64,7 @@ WHERE = [
         {"AI_AGENT": "some-agent"},
         redraws=False,
         person=False,
+        agent=True,
     ),
     Where(
         "agent-ANTIGRAVITY_AGENT",
@@ -68,6 +72,15 @@ WHERE = [
         {"ANTIGRAVITY_AGENT": "1"},
         redraws=False,
         person=False,
+        agent=True,
+    ),
+    Where(
+        "agent-on-pipe",
+        False,
+        {"REPO_NON_INTERACTIVE": "1"},
+        redraws=False,
+        person=False,
+        agent=True,
     ),
     Where(
         "agent-switched-off",
@@ -79,13 +92,13 @@ WHERE = [
 ]
 
 
-def _where(expectation: str) -> List[Any]:
-    """Return pytest params of (tty, env, `expectation`) for all of WHERE."""
+def _where(*expectations: str) -> List[Any]:
+    """Return pytest params of (tty, env, *`expectations`) for all of WHERE."""
     return [
         pytest.param(
             where.tty,
             where.env,
-            getattr(where, expectation),
+            *(getattr(where, x) for x in expectations),
             id=where.name,
             marks=[needs_pty] if where.tty else [],
         )
@@ -95,11 +108,25 @@ def _where(expectation: str) -> List[Any]:
 
 OUTPUTS = _where("redraws")
 PEOPLE = _where("person")
+QUESTIONS = _where("person", "agent")
+
+# What repo says wherever it does not ask a question in an agent session.
+NO_QUESTIONS = "repo does not ask questions in an agent session"
 
 
 def _user_config(client: harness.RepoClient) -> str:
     """Return the path of the user-level git config of `client`."""
     return str(Path(client.env["HOME"]) / ".gitconfig")
+
+
+def _unset_color(client: harness.RepoClient) -> None:
+    """Drop the color setting of the user, which the harness turns off.
+
+    That leaves `repo init` with one setup question: whether to enable color.
+    """
+    harness.run_git(
+        "config", "--file", _user_config(client), "--unset", "color.ui"
+    )
 
 
 def _checkout_with_change(
@@ -159,6 +186,8 @@ def test_progress(
         for result in (init, sync):
             assert "\r" not in result.output
             assert CSI not in result.output
+    # The user of the tests is all set up, so repo init has nothing to ask.
+    assert NO_QUESTIONS not in init.output
     # The rest of the output is there either way.
     fetched = f"From {host.url_of('platform/foo')}\n"
     assert (fetched in sync.output) == bool(args)
@@ -279,3 +308,90 @@ def test_pager(
         result = client.run(*args, tty=tty)
         assert expected in result.stdout
         assert ("paged:" in result.stdout) == person, args
+
+
+@pytest.mark.parametrize("tty,env,person,agent", QUESTIONS)
+def test_init_questions(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    env: Dict[str, str],
+    person: bool,
+    agent: bool,
+) -> None:
+    """`repo init` only asks its setup questions of a person.
+
+    They are optional, so in an agent session it says that it skipped them.
+    """
+    host.create_manifest(harness.manifest_xml())
+    _unset_color(client)
+    client.env.update(env)
+
+    result = client.init(host.manifest_url, tty=tty, stdin="y\n")
+
+    question = "Enable color display in this user account (y/N)? "
+    assert (question in result.stdout) == person
+    note = f"note: skipped the color question, because {NO_QUESTIONS}.\n"
+    assert (note in result.output) == agent
+    # A terminal has all of the output.  Apart, the note is not in stdout.
+    assert tty or note not in result.stdout
+    assert "repo has been initialized in " in result.stdout
+    color = harness.run_git(
+        "config", "--file", _user_config(client), "--default", "", "color.ui"
+    )
+    assert color == ("auto" if person else "")
+
+
+@pytest.mark.parametrize("tty,env,person,agent", QUESTIONS)
+def test_init_config_name(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    env: Dict[str, str],
+    person: bool,
+    agent: bool,
+) -> None:
+    """`repo init --config-name` asks who the user is, which takes a person.
+
+    So it stops in an agent session, rather than go on without the answers.
+    """
+    host.create_manifest(harness.manifest_xml())
+    client.env.update(env)
+
+    result = client.init(
+        host.manifest_url,
+        "--config-name",
+        check=False,
+        tty=tty,
+        stdin="A Person\nperson@example.com\ny\n",
+    )
+
+    stop = (
+        f"error: {NO_QUESTIONS}, so nothing was initialized.\n"
+        "hint: --config-name asks for a name and an email.  Leave it out, "
+        "and set user.name and user.email with `git config --global` "
+        "instead.\n"
+    )
+    assert (stop in result.output) == agent
+    assert tty or stop not in result.stdout
+    # The stop is all that there is to say about it.
+    assert "NonInteractiveError" not in result.output
+    assert result.returncode == (1 if agent else 0)
+    assert (client.repodir / "manifests").exists() == (not agent)
+    assert ("Your Name" in result.stdout) == person
+    if person:
+        name = client.git(".repo/manifests", "config", "user.name")
+        assert name == "A Person"
+
+
+def test_init_mirror(host: harness.GitHost, client: harness.RepoClient) -> None:
+    """A mirror has no setup questions, so there is nothing to skip or stop."""
+    host.create_manifest(harness.manifest_xml())
+    _unset_color(client)
+    client.env["REPO_NON_INTERACTIVE"] = "1"
+
+    for args in (["--mirror", "--config-name"], ["--config-name"]):
+        result = client.init(host.manifest_url, *args)
+
+        assert "repo mirror has been initialized in " in result.stdout
+        assert NO_QUESTIONS not in result.output
