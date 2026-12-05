@@ -16,6 +16,7 @@ that you can put anywhere in your path.
 * [repo Hooks](./docs/repo-hooks.md)
 * [Contributing](./CONTRIBUTING.md)
 * Running Repo in [Microsoft Windows](./docs/windows.md)
+* Running Repo from [AI coding agents](./docs/agent-sessions.md)
 * GitHub mirror: <https://github.com/GerritCodeReview/git-repo>
 * Postsubmit tests: <https://github.com/GerritCodeReview/git-repo/actions>
 

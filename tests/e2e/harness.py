@@ -193,6 +193,11 @@ def clean_environ() -> Dict[str, str]:
             "pythonwarnings",
             # LUCI's git wrapper replaces HOME with this.
             "infra_git_wrapper_home",
+            # What AI coding agents set on the commands they run, such as these
+            # tests: AGENT_ENV_VARS in the launcher.  repo behaves differently
+            # for agents.
+            "ai_agent",
+            "antigravity_agent",
             # The size of the developer's terminal, for programs that format
             # their output to fit (e.g. help text).
             "columns",

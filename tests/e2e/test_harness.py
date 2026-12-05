@@ -27,6 +27,8 @@ import urllib.parse
 import harness
 import pytest
 
+import wrapper
+
 
 def _http_request(
     server: harness.GitHttpServer, method: str, path: str
@@ -239,6 +241,19 @@ def test_clean_environ_terminal(
     """The developer's terminal, pager & editor do not reach the commands."""
     monkeypatch.setenv(name, host_value)
     assert harness.clean_environ().get(name) == expected
+
+
+def test_clean_environ_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Commands are not in an agent session just as an agent runs the tests."""
+    # The launcher has the list.  It is loaded here, as the test runs, and
+    # not as the tests are collected.
+    names = ("REPO_NON_INTERACTIVE",) + wrapper.Wrapper().AGENT_ENV_VARS
+    for name in names:
+        monkeypatch.setenv(name, "1")
+
+    env = harness.clean_environ()
+
+    assert [x for x in names if x in env] == []
 
 
 needs_pty = pytest.mark.skipif(

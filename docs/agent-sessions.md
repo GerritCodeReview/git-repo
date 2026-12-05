@@ -1,0 +1,54 @@
+# repo and AI coding agents
+
+AI coding agents run repo the way people do, often on a terminal.  But nobody
+is there to read progress as it happens, and it gets in the way of the result
+that the agent is after.  So when an agent runs repo, repo adapts.  A command
+that an agent runs is said to be in an *agent session*.
+
+[TOC]
+
+## How repo knows
+
+A terminal does not tell an agent from a person, so repo reads the environment:
+
+*   `REPO_NON_INTERACTIVE` is repo's own switch.  `1` puts a command in an
+    agent session and `0` takes it out of one, whatever the other variables
+    say.  It is for people, wrapper scripts and agent setups to set.  `true`,
+    `yes` and `on` work like `1`, and `false`, `no` and `off` like `0`.  Any
+    other value is ignored.
+*   Otherwise, a command is in an agent session if `AI_AGENT` or
+    `ANTIGRAVITY_AGENT` is set to anything but an empty value, `0`, `false`,
+    `no` or `off`.  Agents set these themselves on the commands they run:
+    `AI_AGENT` is the [variable proposed for all agents], which an agent sets to
+    its name.  `ANTIGRAVITY_AGENT` is what Antigravity sets for now: repo will
+    stop reading it once Antigravity sets `AI_AGENT`.
+
+```sh
+repo sync                         # An agent session if the agent says so.
+REPO_NON_INTERACTIVE=0 repo sync  # Not an agent session.
+REPO_NON_INTERACTIVE=1 repo sync  # An agent session, e.g. to try it by hand.
+```
+
+Commands inherit their environment, so a script that an agent runs is in the
+agent session too.
+
+## What repo does differently
+
+The work a command does and the meaning of its options stay the same in an
+agent session.  This is what changes:
+
+### Plain output
+
+repo redraws no progress lines, moves no cursor and uses no color, unless
+`--color=always` or a color setting of `always` in the git config says
+otherwise.  This is what repo prints for everyone when its output is not a
+terminal or the terminal is a dumb one (`TERM=dumb`).
+
+repo also runs git with `TERM=dumb`, so that git leaves out color and the
+escape sequences that erase lines, as it does on a dumb terminal.  git and the
+programs that it starts, such as hooks, take the terminal for a dumb one in
+every other way too.  For one, git only starts an editor there if `GIT_EDITOR`,
+`core.editor` or `EDITOR` names it.
+
+
+[variable proposed for all agents]: https://github.com/agentsmd/agents.md/issues/136
