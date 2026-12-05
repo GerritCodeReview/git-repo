@@ -18,6 +18,7 @@ import color
 import command
 import error
 import git_command
+import interaction
 from project import Project
 import repo_logging
 
@@ -108,6 +109,13 @@ branch but need to incorporate new upstream changes "underneath" them.
         )
 
     def Execute(self, opt, args):
+        if opt.interactive:
+            interaction.require_person(
+                "nothing was rebased",
+                hint="--interactive opens an editor, which takes a person.  "
+                "Leave it out to rebase without one.",
+            )
+
         all_projects = self.GetProjects(
             args, all_manifests=not opt.this_manifest_only
         )
