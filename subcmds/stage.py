@@ -17,6 +17,7 @@ import sys
 import color
 import command
 import git_command
+import interaction
 import repo_logging
 
 
@@ -57,6 +58,12 @@ The '%prog' command stages files to prepare the next commit.
             self.Usage()
 
     def _Interactive(self, opt, args):
+        interaction.require_person(
+            "nothing was staged",
+            hint="--interactive takes a person.  Stage files with `git add` "
+            "in the projects instead.",
+        )
+
         all_projects = [
             p
             for p in self.GetProjects(
