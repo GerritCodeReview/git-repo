@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""E2E tests for how repo adapts its output to where it goes."""
+"""E2E tests for how repo adapts to where it runs & to who runs it."""
 
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List, NamedTuple
 
 import harness
 import pytest
@@ -28,44 +28,73 @@ needs_pty = pytest.mark.skipif(
 # Starts the escape sequences for color & for erasing (part of) a line.
 CSI = "\x1b["
 
-# Where repo can run, as (on a terminal, with these environment variables), and
-# whether it is to redraw lines & use color by default there.
-OUTPUTS = [
-    pytest.param(False, {}, False, id="pipe"),
-    pytest.param(
-        True, {"TERM": "dumb"}, False, id="dumb-terminal", marks=needs_pty
-    ),
-    pytest.param(True, {}, True, id="terminal", marks=needs_pty),
+
+class Where(NamedTuple):
+    """Somewhere repo can run, and what it is to do there."""
+
+    name: str
+    # Whether stdin, stdout & stderr are a terminal, and what is in the
+    # environment.
+    tty: bool
+    env: Dict[str, str]
+    # Whether repo redraws lines & uses color by default.
+    redraws: bool
+    # Whether repo may wait for a person, e.g. to quit a pager.
+    person: bool
+
+
+WHERE = [
+    Where("pipe", False, {}, redraws=False, person=False),
+    Where("dumb-terminal", True, {"TERM": "dumb"}, redraws=False, person=True),
+    Where("terminal", True, {}, redraws=True, person=True),
     # An AI coding agent runs repo: see docs/agent-sessions.md.
-    pytest.param(
+    Where(
+        "agent-REPO_NON_INTERACTIVE",
         True,
         {"REPO_NON_INTERACTIVE": "1"},
-        False,
-        id="agent-REPO_NON_INTERACTIVE",
-        marks=needs_pty,
+        redraws=False,
+        person=False,
     ),
-    pytest.param(
+    Where(
+        "agent-AI_AGENT",
         True,
         {"AI_AGENT": "some-agent"},
-        False,
-        id="agent-AI_AGENT",
-        marks=needs_pty,
+        redraws=False,
+        person=False,
     ),
-    pytest.param(
+    Where(
+        "agent-ANTIGRAVITY_AGENT",
         True,
         {"ANTIGRAVITY_AGENT": "1"},
-        False,
-        id="agent-ANTIGRAVITY_AGENT",
-        marks=needs_pty,
+        redraws=False,
+        person=False,
     ),
-    pytest.param(
+    Where(
+        "agent-switched-off",
         True,
         {"REPO_NON_INTERACTIVE": "0", "AI_AGENT": "some-agent"},
-        True,
-        id="agent-switched-off",
-        marks=needs_pty,
+        redraws=True,
+        person=True,
     ),
 ]
+
+
+def _where(expectation: str) -> List[Any]:
+    """Return pytest params of (tty, env, `expectation`) for all of WHERE."""
+    return [
+        pytest.param(
+            where.tty,
+            where.env,
+            getattr(where, expectation),
+            id=where.name,
+            marks=[needs_pty] if where.tty else [],
+        )
+        for where in WHERE
+    ]
+
+
+OUTPUTS = _where("redraws")
+PEOPLE = _where("person")
 
 
 def _user_config(client: harness.RepoClient) -> str:
@@ -227,3 +256,26 @@ def test_color_in_pager(
     assert lines and all(line.startswith("paged:") for line in lines)
     assert "project foo/" in result.stdout
     assert (CSI in result.output) == shows_color
+
+
+@pytest.mark.parametrize("tty,env,person", PEOPLE)
+def test_pager(
+    host: harness.GitHost,
+    client: harness.RepoClient,
+    tty: bool,
+    env: Dict[str, str],
+    person: bool,
+) -> None:
+    """repo only starts a pager for a person to read & quit it."""
+    _checkout_with_change(host, client)
+    client.env.update(env)
+    client.env["GIT_PAGER"] = "sed -e s/^/paged:/"
+
+    for args, expected in (
+        # A command that pages its output, and one that is told to.
+        (["status"], "project foo/"),
+        (["--paginate", "list"], "foo : platform/foo"),
+    ):
+        result = client.run(*args, tty=tty)
+        assert expected in result.stdout
+        assert ("paged:" in result.stdout) == person, args

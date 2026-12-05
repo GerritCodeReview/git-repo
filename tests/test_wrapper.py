@@ -133,6 +133,45 @@ class TestIsAgentSession:
         assert repo_wrapper.is_agent_session() is expected
 
 
+class TestIsInteractive:
+    """Check is_interactive behavior."""
+
+    @pytest.mark.parametrize("as_fd", [False, True])
+    # People answer questions on dumb terminals too.
+    @pytest.mark.parametrize("term", ["xterm", "dumb"])
+    @pytest.mark.parametrize(
+        "isatty, agent, expected",
+        (
+            (True, False, True),
+            (False, False, False),
+            # Nobody is at the terminal that an agent runs commands on.
+            (True, True, False),
+            (False, True, False),
+        ),
+    )
+    def test_is_interactive(
+        self,
+        repo_wrapper: wrapper.Wrapper,
+        monkeypatch: pytest.MonkeyPatch,
+        as_fd: bool,
+        term: str,
+        isatty: bool,
+        agent: bool,
+        expected: bool,
+    ) -> None:
+        """A person is at a terminal, unless an agent runs the command."""
+        monkeypatch.setenv("TERM", term)
+        if agent:
+            monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
+        stream = mock.Mock()
+        stream.isatty.return_value = isatty
+        with mock.patch.object(os, "isatty", return_value=isatty) as os_isatty:
+            result = repo_wrapper.is_interactive(0 if as_fd else stream)
+        assert result is expected
+        # Each kind of stream is asked in its own way.
+        assert not (stream.isatty.called if as_fd else os_isatty.called)
+
+
 class TestCanRedraw:
     """Check can_redraw behavior."""
 
