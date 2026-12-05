@@ -115,6 +115,11 @@ are still in the manifests.
         print("Identified the following projects are no longer used:")
         print("\n".join(to_delete))
         print("")
+        if opt.dryrun:
+            for path in to_delete:
+                print(f"Would have deleted {path}")
+            return 0
+
         if not opt.yes:
             print(
                 "If you proceed, any local commits in those projects will be "
@@ -134,15 +139,12 @@ are still in the manifests.
         )
 
         for path in to_delete:
-            if opt.dryrun:
-                print(f"\nWould have deleted ${path}")
-            else:
-                tmp_path = os.path.join(
-                    os.path.dirname(path),
-                    f"to_be_deleted_{os.path.basename(path)}",
-                )
-                platform_utils.rename(path, tmp_path)
-                platform_utils.rmtree(tmp_path)
+            tmp_path = os.path.join(
+                os.path.dirname(path),
+                f"to_be_deleted_{os.path.basename(path)}",
+            )
+            platform_utils.rename(path, tmp_path)
+            platform_utils.rmtree(tmp_path)
             pm.update(msg=path)
         pm.end()
 
