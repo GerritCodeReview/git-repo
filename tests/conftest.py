@@ -100,6 +100,14 @@ def no_agent_session(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture
+def agent_session(
+    no_agent_session: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Put the test in an agent session."""
+    monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
+
+
 # adapted from pytest-home 0.5.1
 def _set_home(monkeypatch, path: pathlib.Path):
     """
