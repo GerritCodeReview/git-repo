@@ -241,6 +241,17 @@ def test_clean_environ_terminal(
     assert harness.clean_environ().get(name) == expected
 
 
+@pytest.mark.parametrize(
+    "name", ["REPO_NON_INTERACTIVE", "AI_AGENT", "ANTIGRAVITY_AGENT"]
+)
+def test_clean_environ_agent(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Commands are not in an agent session just as an agent runs the tests."""
+    monkeypatch.setenv(name, "1")
+    assert name not in harness.clean_environ()
+
+
 needs_pty = pytest.mark.skipif(
     not harness.HAS_PTY, reason="pseudo-terminals are required"
 )
