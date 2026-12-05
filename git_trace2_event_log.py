@@ -14,6 +14,8 @@
 
 """Event logging in the git trace2 EVENT format."""
 
+import os
+
 import git_command
 import git_trace2_event_log_base
 
@@ -39,6 +41,18 @@ class EventLog(git_trace2_event_log_base.BaseEventLog):
         super().__init__(
             repo_source_version=git_command.RepoSourceVersion(), **kwargs
         )
+
+    def DefParamEnvEvents(self) -> None:
+        """Append 'def_param' events for environment variables to the log.
+
+        This appends one event for each of the variables that git records too:
+        the ones named in its 'trace2.envvars' setting that are set and not
+        empty.  They tell apart who or what ran a command, e.g. a person or an
+        AI coding agent.
+        """
+        names = git_command.GetTrace2EnvVars()
+        env = {x: os.environ[x] for x in names if os.environ.get(x)}
+        self.LogConfigEvents(env, "def_param")
 
     def Write(self, path=None, **kwargs):
         if path is None:

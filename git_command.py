@@ -18,7 +18,7 @@ import os
 import re
 import subprocess
 import sys
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import error
 import git_trace2_event_log_base
@@ -111,14 +111,20 @@ def RepoSourceVersion():
 
 
 @functools.lru_cache(maxsize=None)
-def GetEventTargetPath():
-    """Get the 'trace2.eventtarget' path from git configuration.
+def _GetTrace2Config() -> Dict[str, str]:
+    """Get the 'trace2.*' settings from git configuration.
+
+    Like git, this takes them from the configuration of the system & of the
+    user, and not from that of a repository: the files of a checkout are not
+    to decide what gets logged, or where to.  What the environment sets for
+    git config, e.g. with GIT_CONFIG_COUNT, counts here as it does for all of
+    the git that repo runs, though git itself leaves it out for these settings.
 
     Returns:
-        path: git config's 'trace2.eventtarget' path if it exists, or None
+        The settings by name in lower case, e.g. 'trace2.eventtarget'.
     """
-    path = None
-    cmd = ["config", "--get", "trace2.eventtarget"]
+    config = {}
+    cmd = ["config", "-z", "--get-regexp", r"^trace2\."]
     # TODO(https://crbug.com/gerrit/13706): Use GitConfig when it supports
     # system git config variables.
     p = GitCommand(
@@ -127,25 +133,51 @@ def GetEventTargetPath():
         capture_stdout=True,
         capture_stderr=True,
         bare=True,
+        # Keep git out of the repository that the current directory may be in.
+        gitdir=os.devnull,
         add_event_log=False,
     )
     retval = p.Wait()
     if retval == 0:
-        # Strip trailing carriage-return in path.
-        path = p.stdout.rstrip("\n")
-        if path == "":
-            return None
+        # Each setting is `name\nvalue\0`, or `name\0` if it has no value.
+        # The last one of a name counts, as it does for `git config --get`.
+        for setting in p.stdout.split("\0"):
+            if setting:
+                name, _, value = setting.partition("\n")
+                config[name] = value
     elif retval != 1:
-        # `git config --get` is documented to produce an exit status of `1`
-        # if the requested variable is not present in the configuration.
+        # `git config --get-regexp` is documented to produce an exit status
+        # of `1` if no variable in the configuration matches.
         # Report any other return value as an error.
         logger.error(
-            "repo: error: 'git config --get' call failed with return code: "
-            "%r, stderr: %r",
+            "repo: error: 'git config --get-regexp' call failed with return "
+            "code: %r, stderr: %r",
             retval,
             p.stderr,
         )
-    return path
+    return config
+
+
+def GetEventTargetPath() -> Optional[str]:
+    """Get the 'trace2.eventtarget' path from git configuration.
+
+    Returns:
+        path: git config's 'trace2.eventtarget' path if it exists, or None
+    """
+    return _GetTrace2Config().get("trace2.eventtarget") or None
+
+
+def GetTrace2EnvVars() -> List[str]:
+    """Get the names in 'trace2.envvars' from git configuration.
+
+    They are the environment variables that git records in its trace2 events,
+    e.g. the ones that say who or what runs a command.
+
+    Returns:
+        The names, which git config has as a comma-separated list.
+    """
+    names = _GetTrace2Config().get("trace2.envvars", "").split(",")
+    return [x.strip() for x in names if x.strip()]
 
 
 class UserAgent:
