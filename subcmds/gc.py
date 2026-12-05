@@ -17,6 +17,7 @@ from typing import List, Set
 
 import command
 import git_command
+import interaction
 import platform_utils
 import progress
 from project import Project
@@ -124,6 +125,10 @@ are still in the manifests.
             print(
                 "If you proceed, any local commits in those projects will be "
                 "destroyed!"
+            )
+            interaction.require_person(
+                "nothing was deleted",
+                hint="To delete these projects, pass --yes.",
             )
             ask = input("Proceed? [y/N] ")
             if ask.lower() != "y":
