@@ -555,6 +555,26 @@ def is_agent_session() -> bool:
     return any(x and x not in _ENV_NO for x in values)
 
 
+def _isatty(stream: Union[int, IO]) -> bool:
+    """Whether |stream|, a file object or a file descriptor, is a terminal."""
+    return os.isatty(stream) if isinstance(stream, int) else stream.isatty()
+
+
+def is_interactive(stream: Union[int, IO]) -> bool:
+    """Whether a person is at |stream|, to read it or to type into it.
+
+    That takes a terminal and no agent session, as nobody is at the terminal
+    that an agent runs commands on.
+
+    Everything in repo that would wait for a person, such as a pager, asks
+    here first rather than checking for a terminal itself.
+
+    Args:
+        stream: A file object or a file descriptor.
+    """
+    return _isatty(stream) and not is_agent_session()
+
+
 def can_redraw(stream: Union[int, IO], paged: bool = False) -> bool:
     """Whether output to |stream| may redraw lines and use color.
 
@@ -577,9 +597,7 @@ def can_redraw(stream: Union[int, IO], paged: bool = False) -> bool:
     """
     if os.environ.get("TERM") == "dumb" or is_agent_session():
         return False
-    if paged:
-        return True
-    return os.isatty(stream) if isinstance(stream, int) else stream.isatty()
+    return paged or _isatty(stream)
 
 
 def run_command(cmd, **kwargs):

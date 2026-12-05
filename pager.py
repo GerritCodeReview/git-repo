@@ -18,6 +18,7 @@ import subprocess
 import sys
 
 import platform_utils
+import wrapper
 
 
 active = False
@@ -27,7 +28,9 @@ old_stderr = None
 
 
 def RunPager(globalConfig):
-    if not os.isatty(0) or not os.isatty(1):
+    # A pager is for a person to read and to quit.
+    is_interactive = wrapper.Wrapper().is_interactive
+    if not is_interactive(0) or not is_interactive(1):
         return
     pager = _SelectPager(globalConfig)
     if pager == "" or pager == "cat":
