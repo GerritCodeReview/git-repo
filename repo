@@ -515,13 +515,55 @@ def InitParser(parser: optparse.OptionParser) -> optparse.OptionParser:
     return parser
 
 
+# The environment variables that AI coding agents set on the commands they run.
+# AI_AGENT is the one proposed for all agents, which each sets to its own name:
+# https://github.com/agentsmd/agents.md/issues/136.  ANTIGRAVITY_AGENT is what
+# Antigravity sets for now: drop it once Antigravity sets AI_AGENT.  Keep this
+# list short, as agents come and go: REPO_NON_INTERACTIVE is there for all the
+# others.  The tests must not be in an agent session, so tests/e2e/harness.py
+# has to drop these too, which tests/e2e/test_harness.py checks.
+AGENT_ENV_VARS = ("AI_AGENT", "ANTIGRAVITY_AGENT")
+
+# How the environment variables for agent sessions say yes & no.
+_ENV_YES = ("1", "true", "yes", "on")
+_ENV_NO = ("0", "false", "no", "off")
+
+
+def is_agent_session() -> bool:
+    """Whether an AI coding agent, rather than a person, runs this command.
+
+    Agents run commands on terminals too, so only the environment can tell:
+
+    * REPO_NON_INTERACTIVE decides if it says yes or no.  Any other value is
+      ignored, so that a typo cannot turn agent sessions on.
+    * Else it is an agent session if one of AGENT_ENV_VARS is set to anything
+      that does not say no.  Agents set them to their name, for one.
+
+    This is the one place that reads these variables.  See
+    docs/agent-sessions.md for what repo does differently in an agent session.
+    """
+
+    def getenv(name: str) -> str:
+        return os.environ.get(name, "").strip().lower()
+
+    switch = getenv("REPO_NON_INTERACTIVE")
+    if switch in _ENV_YES:
+        return True
+    if switch in _ENV_NO:
+        return False
+    values = [getenv(x) for x in AGENT_ENV_VARS]
+    return any(x and x not in _ENV_NO for x in values)
+
+
 def can_redraw(stream: Union[int, IO], paged: bool = False) -> bool:
     """Whether output to |stream| may redraw lines and use color.
 
     Both take a terminal that acts on escape sequences.  A dumb one (TERM=dumb)
     prints them as text, and every redraw of a progress line adds to the output
     until it buries the result of the command.  Emacs shell buffers are dumb
-    terminals, and so are the terminals AI coding agents run commands on.
+    terminals, and so are the terminals some AI coding agents run commands on.
+    An agent has no use for redraws or color on any terminal, so an agent
+    session never gets them.
 
     Everything in repo that draws progress, or that turns color on by default,
     asks here rather than checking for a terminal itself.  The launcher has to
@@ -533,7 +575,7 @@ def can_redraw(stream: Union[int, IO], paged: bool = False) -> bool:
             terminal, which is where the output ends up.  That is for color:
             nothing redraws lines in a pager.
     """
-    if os.environ.get("TERM") == "dumb":
+    if os.environ.get("TERM") == "dumb" or is_agent_session():
         return False
     if paged:
         return True
@@ -711,6 +753,10 @@ def run_git(*args, **kwargs):
     """Run git and return execution details."""
     kwargs.setdefault("capture_output", True)
     kwargs.setdefault("check", True)
+    if is_agent_session():
+        # git prints plain output on a dumb terminal, as repo does for agents.
+        env = kwargs.get("env")
+        kwargs["env"] = dict(os.environ if env is None else env, TERM="dumb")
     try:
         return run_command([GIT] + list(args), **kwargs)
     except OSError as e:
