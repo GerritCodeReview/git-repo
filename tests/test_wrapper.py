@@ -361,6 +361,14 @@ class TestRunCommand:
 class TestRunGit:
     """Check run_git behavior."""
 
+    # What git gets in its environment in an agent session.
+    AGENT_GIT_ENV = {
+        "TERM": "dumb",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_PAGER": "cat",
+        "GIT_EDITOR": "false",
+    }
+
     def test_capture(self, repo_wrapper: wrapper.Wrapper) -> None:
         """Check capture_output handling."""
         ret = repo_wrapper.run_git("--version")
@@ -376,13 +384,17 @@ class TestRunGit:
         "agent, env, expected",
         (
             (False, None, None),
-            (False, {"TERM": "xterm", "X": "1"}, {"TERM": "xterm", "X": "1"}),
-            # git has to print plain output for agents too.
-            (True, {"TERM": "xterm", "X": "1"}, {"TERM": "dumb", "X": "1"}),
-            (True, {}, {"TERM": "dumb"}),
+            (
+                False,
+                {"TERM": "xterm", "GIT_EDITOR": "vi"},
+                {"TERM": "xterm", "GIT_EDITOR": "vi"},
+            ),
+            # git must not redraw its output or wait for a person either.
+            (True, {"TERM": "xterm", "GIT_EDITOR": "vi", "X": "1"}, {"X": "1"}),
+            (True, {}, {}),
         ),
     )
-    def test_term(
+    def test_agent_env(
         self,
         repo_wrapper: wrapper.Wrapper,
         monkeypatch: pytest.MonkeyPatch,
@@ -390,21 +402,27 @@ class TestRunGit:
         env: Optional[Dict[str, str]],
         expected: Optional[Dict[str, str]],
     ) -> None:
-        """In an agent session, git is told that the terminal is dumb."""
+        """In an agent session, git gets the settings for one."""
         if agent:
             monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
+            expected = dict(expected, **self.AGENT_GIT_ENV)
+        passed = None if env is None else dict(env)
         with mock.patch.object(repo_wrapper, "run_command") as run_command:
-            repo_wrapper.run_git("status", env=env)
+            repo_wrapper.run_git("status", env=passed)
         assert run_command.call_args[1]["env"] == expected
+        # The caller's environment is left as it was.
+        assert passed == env
 
-    def test_term_default_env(
+    def test_agent_default_env(
         self, repo_wrapper: wrapper.Wrapper, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """In an agent session, git gets the rest of the environment as is."""
         monkeypatch.setenv("REPO_NON_INTERACTIVE", "1")
         with mock.patch.object(repo_wrapper, "run_command") as run_command:
             repo_wrapper.run_git("status")
-        assert run_command.call_args[1]["env"] == dict(os.environ, TERM="dumb")
+        assert run_command.call_args[1]["env"] == dict(
+            os.environ, **self.AGENT_GIT_ENV
+        )
 
 
 class TestParseGitVersion:

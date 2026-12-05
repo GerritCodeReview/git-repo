@@ -232,27 +232,50 @@ def test_color(
     assert CSI in client.run("status", tty=tty).output
 
 
+# What git gets from a person's environment, and what it gets in an agent
+# session: see test_git_settings().
+PERSON_GIT = "TERM=xterm GIT_TERMINAL_PROMPT=1 GIT_PAGER=less GIT_EDITOR=vi"
+AGENT_GIT = "TERM=dumb GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat GIT_EDITOR=false"
+
+
 @pytest.mark.parametrize(
-    "env,term",
+    "env,expected",
     [
-        ({}, "xterm"),
-        ({"TERM": "dumb"}, "dumb"),
-        ({"REPO_NON_INTERACTIVE": "1"}, "dumb"),
-        ({"AI_AGENT": "some-agent"}, "dumb"),
-        ({"ANTIGRAVITY_AGENT": "1"}, "dumb"),
-        ({"REPO_NON_INTERACTIVE": "0", "AI_AGENT": "some-agent"}, "xterm"),
+        pytest.param({}, PERSON_GIT, id="person"),
+        pytest.param(
+            {"TERM": "dumb"},
+            PERSON_GIT.replace("xterm", "dumb"),
+            id="dumb-terminal",
+        ),
+        pytest.param(
+            {"REPO_NON_INTERACTIVE": "1"},
+            AGENT_GIT,
+            id="agent-REPO_NON_INTERACTIVE",
+        ),
+        pytest.param(
+            {"AI_AGENT": "some-agent"}, AGENT_GIT, id="agent-AI_AGENT"
+        ),
+        pytest.param(
+            {"ANTIGRAVITY_AGENT": "1"}, AGENT_GIT, id="agent-ANTIGRAVITY_AGENT"
+        ),
+        pytest.param(
+            {"REPO_NON_INTERACTIVE": "0", "AI_AGENT": "some-agent"},
+            PERSON_GIT,
+            id="agent-switched-off",
+        ),
     ],
 )
-def test_git_terminal(
+def test_git_settings(
     host: harness.GitHost,
     client: harness.RepoClient,
     env: Dict[str, str],
-    term: str,
+    expected: str,
 ) -> None:
-    """In an agent session, the git that repo runs prints plain output too.
+    """In an agent session, the git that repo runs is set up for one too.
 
-    git does on a dumb terminal, so repo tells it that the terminal is one.  A
-    hook that git runs in a rebase shows what git was told.
+    repo tells git that the terminal is a dumb one, where git prints plain
+    output, and not to wait for a person: no question, pager or editor.  A hook
+    that git runs in a rebase shows what git was told.
     """
     foo = _checkout_with_change(host, client)
     client.run("start", "topic", "foo")
@@ -265,13 +288,21 @@ def test_git_terminal(
         / client.git("foo", "rev-parse", "--git-path", "hooks/pre-rebase")
     )
     # Not write_text(), which would end the lines with `\r\n` on Windows.
-    hook.write_bytes(b'#!/bin/sh\necho "git has TERM=$TERM"\n')
+    hook.write_bytes(
+        b"#!/bin/sh\n"
+        b'echo "git has TERM=$TERM GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT"'
+        b' "GIT_PAGER=$GIT_PAGER GIT_EDITOR=$GIT_EDITOR"\n'
+    )
     hook.chmod(0o755)
+    # What a person may have, in place of the settings of the harness.
+    client.env.update(
+        {"GIT_TERMINAL_PROMPT": "1", "GIT_PAGER": "less", "GIT_EDITOR": "vi"}
+    )
     client.env.update(env)
 
     result = client.run("rebase", "foo")
 
-    assert f"git has TERM={term}\n" in result.output
+    assert f"git has {expected}\n" in result.output
     assert (client.top / "foo" / "upstream").read_text() == "new"
 
 
