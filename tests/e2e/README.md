@@ -24,6 +24,17 @@ The suite is skipped automatically when `git http-backend` isn't
 available, when git is older than 2.28 (need default branch support and
 superproject support), or when not run from a git checkout.
 
+## Terminals
+
+Tests run repo with pipes by default.  For behavior that depends on a terminal
+(prompts, progress, color, the pager), pass `tty=True` to `RepoClient.run` to
+run repo on a pseudo-terminal instead, and `stdin=` to type into it.  Windows
+has no pseudo-terminals, so skip such tests when `harness.HAS_PTY` is false.
+
+The terminal has the type `TERM=xterm` and no pager runs (`GIT_PAGER=cat`),
+whatever the developer's own settings are.  Tests that need something else set
+it in `RepoClient.env`.
+
 ## Layout
 
 * `harness.py`: the git server, server-side repos & the repo client.
