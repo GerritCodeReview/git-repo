@@ -19,6 +19,8 @@ import io
 import types
 from unittest import mock
 
+import pytest
+
 import error
 import git_command
 from subcmds import rebase
@@ -89,4 +91,23 @@ def test_execute_delegates_autostash_to_rebase() -> None:
     run_git.assert_called_once_with(
         project,
         ["rebase", "--autostash", "refs/remotes/origin/main"],
+    )
+
+
+@pytest.mark.usefixtures("agent_session")
+def test_interactive_in_agent_session(capsys: pytest.CaptureFixture) -> None:
+    """--interactive opens an editor, so it stops before it does anything."""
+    cmd = rebase.Rebase()
+    cmd.GetProjects = mock.MagicMock()
+    opt, args = cmd.OptionParser.parse_args(["--interactive"])
+
+    with pytest.raises(error.NonInteractiveError):
+        cmd.Execute(opt, args)
+
+    cmd.GetProjects.assert_not_called()
+    assert capsys.readouterr().err == (
+        "error: repo does not ask questions in an agent session, so nothing "
+        "was rebased.\n"
+        "hint: --interactive opens an editor, which takes a person.  Leave "
+        "it out to rebase without one.\n"
     )

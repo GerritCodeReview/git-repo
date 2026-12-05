@@ -21,6 +21,7 @@ from unittest import mock
 
 import pytest
 
+import error
 import manifest_xml
 from subcmds import gc
 
@@ -244,3 +245,50 @@ def test_gc_delete_confirmation(
     assert str(orphan) in out
     assert ("will be destroyed!" in out) == asks
     assert (f"Would have deleted {orphan}\n" in out) == opt.dryrun
+
+
+@pytest.mark.usefixtures("agent_session")
+@pytest.mark.parametrize(
+    "argv, stops, deletes",
+    (
+        ([], True, False),
+        # The options mean the same thing in an agent session as anywhere.
+        (["--yes"], False, True),
+        (["--dry-run"], False, False),
+    ),
+)
+def test_gc_delete_in_agent_session(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture,
+    argv: List[str],
+    stops: bool,
+    deletes: bool,
+) -> None:
+    """Nobody is asked whether to delete projects in an agent session."""
+    orphan = tmp_path / "projects" / "orphan.git"
+    orphan.mkdir(parents=True)
+    cmd = gc.Gc(repodir=str(tmp_path))
+    opt, _ = cmd.OptionParser.parse_args(argv)
+    opt.quiet = True
+
+    with mock.patch("builtins.input") as mock_input:
+        if stops:
+            with pytest.raises(error.NonInteractiveError):
+                cmd.delete_unused_projects([], opt)
+        else:
+            assert cmd.delete_unused_projects([], opt) == 0
+
+    mock_input.assert_not_called()
+    assert orphan.exists() != deletes
+    captured = capsys.readouterr()
+    # What would be deleted shows either way, and what that means shows
+    # before the stop.
+    assert str(orphan) in captured.out
+    assert ("will be destroyed!" in captured.out) == stops
+    assert captured.err == (
+        "error: repo does not ask questions in an agent session, so "
+        "nothing was deleted.\n"
+        "hint: To delete these projects, pass --yes.\n"
+        if stops
+        else ""
+    )
