@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "ff03bf34_1138e61d",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1007145
+      },
+      "writtenOn": "2026-12-09T15:00:38Z",
+      "side": 1,
+      "message": "is this reimplementing logic in the standardy pty module ?\n\nhttps://docs.python.org/3/library/pty.html",
+      "revId": "7eb17a1424f65bbd100c184099c6813ce03056b4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
