@@ -299,10 +299,12 @@ Smart Sync by default by setting the boolean `sync.smartsync` key in their
 [per-user repo config](./repoconfig.md#smartsync).
 
 Command line flags (`-s`, `--no-smart-sync`, `-t`) override the user setting,
-which in turn overrides the manifest's `sync-smartsync` default.  A Smart Sync
-enabled this way is treated as an explicit request, so it is subject to the
-same restrictions as `-s` and fails the sync if Smart Sync fails instead of
-silently falling back to ToT.
+which in turn overrides the manifest's `sync-smartsync` default.  When the
+manifest defines `<manifest-server>`, a Smart Sync enabled this way is treated
+as an explicit request, so it is subject to the same restrictions as `-s` and
+fails the sync if Smart Sync fails instead of silently falling back to ToT.  If
+the manifest does not define `<manifest-server>`, repo logs a warning and
+proceeds with a normal ToT sync.
 
 ### --smart-tag=TAG / -t
 
