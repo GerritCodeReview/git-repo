@@ -16,6 +16,24 @@
       "message": "is this reimplementing logic in the standardy pty module ?\n\nhttps://docs.python.org/3/library/pty.html",
       "revId": "7eb17a1424f65bbd100c184099c6813ce03056b4",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "e393c853_ffa53f33",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-09T18:41:59Z",
+      "side": 1,
+      "message": "Only the read/write loop overlaps. pty.spawn() has no cwd, env or timeout, copies this process\u0027s own stdin/stdout, and forks the test process with the pty as controlling terminal, so it doesn\u0027t fit the harness.",
+      "parentUuid": "ff03bf34_1138e61d",
+      "revId": "7eb17a1424f65bbd100c184099c6813ce03056b4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     }
   ]
 }
