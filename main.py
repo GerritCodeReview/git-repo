@@ -26,11 +26,12 @@ import netrc
 import optparse
 import os
 import shlex
+import shutil
 import signal
 import sys
 import textwrap
 import time
-from typing import Optional
+from typing import Optional, TextIO
 import urllib.request
 
 import repo_logging
@@ -90,6 +91,16 @@ elif sys.version_info < MIN_PYTHON_VERSION_SOFT:
 
 KEYBOARD_INTERRUPT_EXIT = 128 + signal.SIGINT
 MAX_PRINT_ERRORS = 5
+
+_ABFS_BANNER_MAX_RUNS = 3
+_ABFS_BANNER_COUNT_KEY = "repo.abfsBannerCount"
+_ABFS_WORKSPACE_MARKER = ".abfs.ws"
+_ABFS_BANNER = """\
+==============================================================================
+Notice for Googlers: Try ABFS (go/abfs) - a much faster, lighter-weight
+alternative to the traditional `repo` tool.
+==============================================================================
+"""
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(errors="surrogateescape")
@@ -906,6 +917,74 @@ def init_http():
     urllib.request.install_opener(urllib.request.build_opener(*handlers))
 
 
+def _IsGoogleCorpMachine() -> bool:
+    """Return True if running on a Google corp machine.
+
+    Assumes Google corp machines have the `gcert` binary on PATH, matching
+    depot_tools (`autoninja.py`, `siso.py`, `build_telemetry.py`).
+    """
+    return shutil.which("gcert") is not None
+
+
+def _IsInAbfsWorkspace(start_dir: Optional[str] = None) -> bool:
+    """Return True if start_dir or an ancestor contains an ABFS marker."""
+    if start_dir is None:
+        try:
+            start_dir = os.getcwd()
+        except OSError:
+            return False
+    cur = os.path.abspath(start_dir)
+    while True:
+        if os.path.exists(os.path.join(cur, _ABFS_WORKSPACE_MARKER)):
+            return True
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
+
+
+def _MaybeShowAbfsBanner(
+    stream: Optional[TextIO] = None, start_dir: Optional[str] = None
+) -> bool:
+    """Display the ABFS notice banner to Googlers for the first few runs.
+
+    Returns:
+        True if the banner was displayed, False otherwise.
+    """
+    if stream is None:
+        stream = sys.stderr
+
+    try:
+        if not stream.isatty():
+            return False
+    except (AttributeError, OSError, ValueError):
+        return False
+
+    if not _IsGoogleCorpMachine():
+        return False
+
+    user_cfg = git_config.RepoConfig.ForUser()
+    try:
+        raw_count = user_cfg.GetInt(_ABFS_BANNER_COUNT_KEY)
+    except (OSError, error.GitError):
+        return False
+    count = max(0, raw_count) if raw_count is not None else 0
+
+    if count >= _ABFS_BANNER_MAX_RUNS:
+        return False
+
+    if _IsInAbfsWorkspace(start_dir):
+        return False
+
+    try:
+        user_cfg.SetInt(_ABFS_BANNER_COUNT_KEY, count + 1)
+    except (OSError, error.GitError):
+        return False
+
+    print(_ABFS_BANNER, file=stream, end="")
+    return True
+
+
 def _Main(argv):
     result = 0
 
@@ -941,6 +1020,8 @@ def _Main(argv):
 
         if gopts.trace_to_stderr:
             repo_trace.SetTraceToStderr()
+
+        _MaybeShowAbfsBanner()
 
         result = repo._Run(name, gopts, argv) or 0
     except error.RepoExitError as e:

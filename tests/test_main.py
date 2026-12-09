@@ -15,13 +15,19 @@
 """Tests for the main repo script and subcommand routing."""
 
 import builtins
+import io
+import os
 from pathlib import Path
+import shutil
 import time
+from typing import Optional
 from unittest import mock
 
 import pytest
 
+import error
 import event_log
+import git_config
 import main
 import manifest_xml
 
@@ -218,3 +224,287 @@ def test_run_long_gates_event_log_on_flag(
         assert repo._RunLong("sync", gopts, [], mock.MagicMock()) == 0
         assert cmd.event_log.enabled is expected
         assert bool(log_path and Path(log_path).exists()) is expected
+
+
+class _TtyStringIO(io.StringIO):
+    """StringIO stream that reports itself as a TTY."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize(
+    "gcert_path,expected",
+    [
+        ("/usr/bin/gcert", True),
+        ("/usr/local/bin/gcert", True),
+        (None, False),
+    ],
+)
+def test_is_google_corp_machine(
+    gcert_path: Optional[str], expected: bool
+) -> None:
+    """Test Google corp machine detection via gcert on PATH."""
+    with mock.patch.object(shutil, "which", return_value=gcert_path) as mock_w:
+        assert main._IsGoogleCorpMachine() is expected
+    mock_w.assert_called_once_with("gcert")
+
+
+def test_is_in_abfs_workspace(tmp_path: Path) -> None:
+    """Test .abfs.ws detection in current and ancestor directories."""
+    outside = tmp_path / "regular" / "sub"
+    outside.mkdir(parents=True)
+    assert main._IsInAbfsWorkspace(str(outside)) is False
+
+    ws_file_root = tmp_path / "ws_file"
+    nested = ws_file_root / "a" / "b"
+    nested.mkdir(parents=True)
+    (ws_file_root / ".abfs.ws").write_text("", encoding="utf-8")
+    assert main._IsInAbfsWorkspace(str(ws_file_root)) is True
+    assert main._IsInAbfsWorkspace(str(nested)) is True
+
+    ws_dir_root = tmp_path / "ws_dir"
+    (ws_dir_root / ".abfs.ws").mkdir(parents=True)
+    nested_dir = ws_dir_root / "sub"
+    nested_dir.mkdir()
+    assert main._IsInAbfsWorkspace(str(nested_dir)) is True
+
+
+def test_is_in_abfs_workspace_getcwd_error() -> None:
+    """Test _IsInAbfsWorkspace returns False when os.getcwd fails."""
+    with mock.patch.object(os, "getcwd", side_effect=OSError("gone")):
+        assert main._IsInAbfsWorkspace() is False
+
+
+def test_maybe_show_abfs_banner_shows_first_three_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test banner displays on the first 3 runs and stops afterward."""
+    cfg_root = tmp_path / "cfg"
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.setenv("REPO_CONFIG_DIR", str(cfg_root))
+    monkeypatch.setattr(git_config.RepoConfig, "_ForUser", None)
+
+    config_file = cfg_root / ".repoconfig" / "config"
+    with mock.patch.object(main, "_IsGoogleCorpMachine", return_value=True):
+        for expected_count in (1, 2, 3):
+            stream = _TtyStringIO()
+            shown = main._MaybeShowAbfsBanner(
+                stream=stream, start_dir=str(work_dir)
+            )
+            assert shown is True
+            output = stream.getvalue()
+            assert "go/abfs" in output
+            assert output == main._ABFS_BANNER
+            assert (
+                git_config.RepoConfig(configfile=config_file).GetInt(
+                    "repo.abfsBannerCount"
+                )
+                == expected_count
+            )
+
+        # 4th and subsequent runs should not display the banner.
+        stream = _TtyStringIO()
+        assert (
+            main._MaybeShowAbfsBanner(stream=stream, start_dir=str(work_dir))
+            is False
+        )
+        assert stream.getvalue() == ""
+        assert (
+            git_config.RepoConfig(configfile=config_file).GetInt(
+                "repo.abfsBannerCount"
+            )
+            == 3
+        )
+
+
+def test_maybe_show_abfs_banner_skips_non_googler(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test banner is skipped outside Googler environments."""
+    cfg_root = tmp_path / "cfg"
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.setenv("REPO_CONFIG_DIR", str(cfg_root))
+    monkeypatch.setattr(git_config.RepoConfig, "_ForUser", None)
+
+    stream = _TtyStringIO()
+    with mock.patch.object(main, "_IsGoogleCorpMachine", return_value=False):
+        assert (
+            main._MaybeShowAbfsBanner(stream=stream, start_dir=str(work_dir))
+            is False
+        )
+
+    assert stream.getvalue() == ""
+    assert not (cfg_root / ".repoconfig").exists()
+
+
+def test_maybe_show_abfs_banner_skips_in_abfs_workspace(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test banner is skipped inside an ABFS workspace without counting."""
+    cfg_root = tmp_path / "cfg"
+    abfs_ws = tmp_path / "abfs"
+    abfs_sub = abfs_ws / "sub"
+    abfs_sub.mkdir(parents=True)
+    (abfs_ws / ".abfs.ws").write_text("", encoding="utf-8")
+    regular_dir = tmp_path / "regular"
+    regular_dir.mkdir()
+    monkeypatch.setenv("REPO_CONFIG_DIR", str(cfg_root))
+    monkeypatch.setattr(git_config.RepoConfig, "_ForUser", None)
+
+    with mock.patch.object(main, "_IsGoogleCorpMachine", return_value=True):
+        stream = _TtyStringIO()
+        assert (
+            main._MaybeShowAbfsBanner(stream=stream, start_dir=str(abfs_sub))
+            is False
+        )
+        assert stream.getvalue() == ""
+        assert not (cfg_root / ".repoconfig").exists()
+
+        # Subsequent run outside ABFS still starts at count 1.
+        stream = _TtyStringIO()
+        assert (
+            main._MaybeShowAbfsBanner(stream=stream, start_dir=str(regular_dir))
+            is True
+        )
+        assert "go/abfs" in stream.getvalue()
+        config_file = cfg_root / ".repoconfig" / "config"
+        assert (
+            git_config.RepoConfig(configfile=config_file).GetInt(
+                "repo.abfsBannerCount"
+            )
+            == 1
+        )
+
+
+def test_maybe_show_abfs_banner_skips_non_tty(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test banner is skipped when stderr is not a TTY."""
+    cfg_root = tmp_path / "cfg"
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.setenv("REPO_CONFIG_DIR", str(cfg_root))
+    monkeypatch.setattr(git_config.RepoConfig, "_ForUser", None)
+
+    stream = io.StringIO()
+    with mock.patch.object(main, "_IsGoogleCorpMachine", return_value=True):
+        assert (
+            main._MaybeShowAbfsBanner(stream=stream, start_dir=str(work_dir))
+            is False
+        )
+
+    assert stream.getvalue() == ""
+    assert not (cfg_root / ".repoconfig").exists()
+
+
+def test_maybe_show_abfs_banner_invalid_config_value(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Test invalid repo.abfsBannerCount value resets count gracefully."""
+    cfg_root = tmp_path / "cfg"
+    config_file = cfg_root / ".repoconfig" / "config"
+    git_config.RepoConfig(configfile=config_file).SetString(
+        "repo.abfsBannerCount", "not-a-number"
+    )
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.setenv("REPO_CONFIG_DIR", str(cfg_root))
+    monkeypatch.setattr(git_config.RepoConfig, "_ForUser", None)
+
+    stream = _TtyStringIO()
+    with mock.patch.object(main, "_IsGoogleCorpMachine", return_value=True):
+        assert (
+            main._MaybeShowAbfsBanner(stream=stream, start_dir=str(work_dir))
+            is True
+        )
+
+    assert "go/abfs" in stream.getvalue()
+    assert (
+        git_config.RepoConfig(configfile=config_file).GetInt(
+            "repo.abfsBannerCount"
+        )
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [OSError("unreadable"), error.GitError("corrupt config")],
+)
+def test_maybe_show_abfs_banner_read_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, exc: Exception
+) -> None:
+    """Test errors while reading config fail silently without printing."""
+    cfg_root = tmp_path / "cfg"
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.setenv("REPO_CONFIG_DIR", str(cfg_root))
+    monkeypatch.setattr(git_config.RepoConfig, "_ForUser", None)
+
+    stream = _TtyStringIO()
+    with mock.patch.object(main, "_IsGoogleCorpMachine", return_value=True):
+        with mock.patch.object(
+            git_config.RepoConfig, "GetInt", side_effect=exc
+        ):
+            assert (
+                main._MaybeShowAbfsBanner(
+                    stream=stream, start_dir=str(work_dir)
+                )
+                is False
+            )
+
+    assert stream.getvalue() == ""
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [OSError("read-only"), error.GitError("lock failed")],
+)
+def test_maybe_show_abfs_banner_write_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, exc: Exception
+) -> None:
+    """Test errors while persisting count fail silently without printing."""
+    cfg_root = tmp_path / "cfg"
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.setenv("REPO_CONFIG_DIR", str(cfg_root))
+    monkeypatch.setattr(git_config.RepoConfig, "_ForUser", None)
+
+    stream = _TtyStringIO()
+    with mock.patch.object(main, "_IsGoogleCorpMachine", return_value=True):
+        with mock.patch.object(
+            git_config.RepoConfig, "SetInt", side_effect=exc
+        ):
+            assert (
+                main._MaybeShowAbfsBanner(
+                    stream=stream, start_dir=str(work_dir)
+                )
+                is False
+            )
+
+    assert stream.getvalue() == ""
+
+
+def test_main_invokes_abfs_banner(tmp_path: Path) -> None:
+    """Test _Main invokes _MaybeShowAbfsBanner before running commands."""
+    repodir = tmp_path / ".repo"
+    repodir.mkdir()
+    with mock.patch.object(main, "_CheckWrapperVersion"):
+        with mock.patch.object(main, "init_http"):
+            with mock.patch.object(main, "_MaybeShowAbfsBanner") as mock_banner:
+                with mock.patch.object(main._Repo, "_Run", return_value=0):
+                    with pytest.raises(SystemExit) as exc_info:
+                        main._Main(
+                            [
+                                f"--repo-dir={repodir}",
+                                "--wrapper-version=2.74",
+                                "--",
+                                "status",
+                            ]
+                        )
+
+    assert exc_info.value.code == 0
+    mock_banner.assert_called_once_with()
