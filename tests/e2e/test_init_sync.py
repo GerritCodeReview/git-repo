@@ -719,3 +719,63 @@ def test_smart_sync_default_explicit(
         assert "does not define <manifest-server>" in res.stderr
         assert len(requests) == 5
         assert client.head("foo") == tot
+
+
+def test_smart_sync_suppressed_on_standalone_and_local_manifest(
+    host: GitHost, client: RepoClient, tmp_path: Path
+) -> None:
+    """Standalone and local snapshot manifests suppress default Smart Sync."""
+    foo = host.create_repo("platform/foo", {"f": "v1"})
+    v1 = foo.rev_parse("main")
+    v2 = foo.commit({"f": "v2"})
+
+    requests: List[Dict[str, Any]] = []
+
+    def handle_v2(req: Dict[str, Any]) -> Dict[str, Any]:
+        requests.append(req)
+        return {
+            "success": True,
+            "manifest_xml": manifest_xml(
+                f'<project name="platform/foo" path="foo" revision="{v2}" />',
+                fetch=host.url,
+            ),
+        }
+
+    with _manifest_server(handle_v2) as server_url:
+        snapshot_xml = manifest_xml(
+            f'<manifest-server url="{server_url}" />',
+            f'<project name="platform/foo" path="foo" revision="{v1}" />',
+            fetch=host.url,
+            default='remote="origin" revision="main" sync-smartsync="true"',
+        )
+        host.create_manifest(
+            manifest_xml(
+                f'<manifest-server url="{server_url}" />',
+                '<project name="platform/foo" path="foo" />',
+                default='remote="origin" revision="main" sync-smartsync="true"',
+            )
+        )
+
+        cfg_dir = tmp_path / "repoconfig"
+        (cfg_dir / ".repoconfig").mkdir(parents=True)
+        (cfg_dir / ".repoconfig" / "config").write_text(
+            "[sync]\n\tsmartsync = true\n"
+        )
+        saved_env = dict(client.env)
+        client.env["REPO_CONFIG_DIR"] = str(cfg_dir)
+        try:
+            # 1. Local snapshot manifest via `repo init -m <abs_path>`.
+            snap_file = tmp_path / "manifest_snapshot.xml"
+            snap_file.write_text(snapshot_xml)
+            client.init(host.manifest_url, "-m", str(snap_file))
+            client.sync()
+            assert requests == []
+            assert client.head("foo") == v1
+
+            # 2. Standalone manifest via `repo init --standalone-manifest`.
+            client.init(snap_file.as_uri(), "--standalone-manifest")
+            client.sync()
+            assert requests == []
+            assert client.head("foo") == v1
+        finally:
+            client.env = saved_env
