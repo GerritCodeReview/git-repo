@@ -585,6 +585,7 @@ def test_cli_smart_sync_with_config(
     """
     manifest = mock.MagicMock()
     manifest.default.sync_smartsync = sync_smartsync_manifest
+    manifest.manifest_server = "http://localhost/ms"
     manifest.manifestProject.smart_sync = config_smart_sync
 
     user_cfg = mock.MagicMock()
@@ -636,6 +637,7 @@ def test_user_config_smart_sync(
     """Tests the sync.smartsync user setting against CLI and manifest."""
     manifest = mock.MagicMock()
     manifest.default.sync_smartsync = sync_smartsync_manifest
+    manifest.manifest_server = "http://localhost/ms"
 
     user_cfg = mock.MagicMock()
     user_cfg.GetBoolean.return_value = user_pref
@@ -652,6 +654,31 @@ def test_user_config_smart_sync(
     assert implicit == expected_implicit
 
 
+@pytest.mark.parametrize("manifest_server", [None, ""])
+def test_user_config_smart_sync_skips_without_manifest_server(
+    manifest_server: Optional[str],
+) -> None:
+    """sync.smartsync=true warns and skips when <manifest-server> is absent."""
+    manifest = mock.MagicMock()
+    manifest.default.sync_smartsync = None
+    manifest.manifest_server = manifest_server
+    manifest.manifestProject.smart_sync = None
+
+    user_cfg = mock.MagicMock()
+    user_cfg.GetBoolean.return_value = True
+
+    cmd = sync.Sync(manifest=manifest)
+    opts, args = cmd.OptionParser.parse_args([])
+    cmd.ValidateOptions(opts, args)
+    with mock.patch.object(
+        git_config.RepoConfig, "ForUser", return_value=user_cfg
+    ), mock.patch.object(sync.logger, "warning") as mock_warn:
+        implicit = cmd._ResolveSmartSyncOption(opts, manifest)
+    mock_warn.assert_called_once()
+    assert opts.smart_sync is False
+    assert not implicit
+
+
 @pytest.mark.parametrize(
     "argv, config_smart_sync, user_pref, sync_smartsync_manifest, "
     "manifest_server, expected_smart_sync, expected_implicit",
@@ -665,10 +692,13 @@ def test_user_config_smart_sync(
         ([], None, None, False, "http://localhost/ms", False, False),
         ([], None, None, True, "http://localhost/ms", True, False),
         ([], None, None, True, None, True, False),
-        # Per-user sync.smartsync overrides manifest and repo.smartsyncdefault.
+        # Per-user sync.smartsync overrides manifest and repo.smartsyncdefault,
+        # but skips Smart Sync if <manifest-server> is absent.
         ([], None, False, None, "http://localhost/ms", False, False),
         ([], None, False, True, "http://localhost/ms", False, False),
-        ([], None, True, False, None, True, False),
+        ([], None, True, False, "http://localhost/ms", True, False),
+        ([], None, True, False, None, False, False),
+        ([], None, True, False, "", False, False),
         # repo.smartsync overrides user/manifest; true is upgraded to explicit.
         ([], True, False, False, None, True, False),
         ([], False, True, True, "http://localhost/ms", False, False),
@@ -762,12 +792,11 @@ def test_checkout_smart_sync_default_unknown_warns(bad_value: str) -> None:
     cmd.ValidateOptions(opts, args)
     with mock.patch.object(
         git_config.RepoConfig, "ForUser", return_value=user_cfg
-    ):
-        with mock.patch.object(sync.logger, "warning") as mock_warn:
-            implicit = cmd._ResolveSmartSyncOption(opts, manifest)
+    ), mock.patch.object(sync.logger, "warning") as mock_warn:
+        implicit = cmd._ResolveSmartSyncOption(opts, manifest)
     mock_warn.assert_called_once()
     assert opts.smart_sync is False
-    assert implicit is False
+    assert not implicit
 
 
 @pytest.mark.parametrize(
@@ -791,6 +820,7 @@ def test_user_config_smart_sync_from_file(
     manifest = mock.MagicMock()
     # Set the manifest default to the opposite so we know the user config won.
     manifest.default.sync_smartsync = not expected_smart_sync
+    manifest.manifest_server = "http://localhost/ms"
 
     cmd = sync.Sync(manifest=manifest)
     opts, args = cmd.OptionParser.parse_args([])
@@ -838,6 +868,7 @@ def test_cli_manifest_server_credentials(
     """Tests -u and -p validation rules."""
     manifest = mock.MagicMock()
     manifest.default.sync_smartsync = sync_smartsync_manifest
+    manifest.manifest_server = "http://localhost/ms"
 
     user_cfg = mock.MagicMock()
     user_cfg.GetBoolean.return_value = user_pref
@@ -2155,6 +2186,7 @@ class SyncCommand(unittest.TestCase):
     def test_user_config_smart_sync_enabled_error(self) -> None:
         """Ensure sync.smartsync=true fails hard instead of falling back."""
         self.manifest.default.sync_smartsync = False
+        self.manifest.manifest_server = "http://localhost/manifestserver"
         self.opt.smart_sync = None
         self.opt.mp_update = False
         user_cfg = mock.MagicMock()
