@@ -242,8 +242,9 @@ so the server may also decline them, e.g. during a staged rollout. This is only
 a fallback for the manifest-driven default: an explicit `-s`/`--smart-sync` or
 `-t`/`--smart-tag` still fails the sync, as before. Options that specify an
 explicit target or manifest source (such as `-t`/`--smart-tag`,
-`-m`/`--manifest-name` or `--superproject-revision`) will also disable the
-default Smart Sync behavior.
+`-m`/`--manifest-name`, or `--superproject-revision`), as well as checkouts
+initialized with `--standalone-manifest` or a local manifest file outside
+`.repo/manifests`, will also disable the default Smart Sync behavior.
 
 Setting `sync-smartsync="false"` explicitly opts the manifest out of default
 Smart Sync (for example, overriding a checkout fallback policy) while keeping

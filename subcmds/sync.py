@@ -2708,6 +2708,18 @@ later is required to fix a server side protocol bug.
                 "failed to sync manifest project", aggregate_errors=[e]
             )
 
+    @staticmethod
+    def _IsPinnedManifest(manifest: manifest_xml.XmlManifest) -> bool:
+        """Return True if checkout uses a standalone or local manifest file."""
+        standalone_manifest = getattr(
+            manifest.manifestProject, "standalone_manifest_url", None
+        )
+        is_standalone = isinstance(standalone_manifest, str) and bool(
+            standalone_manifest
+        )
+        is_local = getattr(manifest, "is_local_manifest", False) is True
+        return is_standalone or is_local
+
     def _ResolveSmartSyncOption(
         self, opt: optparse.Values, manifest: manifest_xml.XmlManifest
     ) -> bool:
@@ -2757,6 +2769,7 @@ later is required to fix a server side protocol bug.
             and not opt.manifest_name
             and not opt.superproject_revision
             and not opt.local_only
+            and not self._IsPinnedManifest(manifest)
         )
         if opt.smart_sync is None:
             if not default_allowed:
@@ -2820,6 +2833,7 @@ later is required to fix a server side protocol bug.
             and not opt.smart_tag
             and not opt.manifest_name
             and not opt.superproject_revision
+            and not self._IsPinnedManifest(manifest)
             and os.path.isfile(smart_sync_manifest_path)
         )
 

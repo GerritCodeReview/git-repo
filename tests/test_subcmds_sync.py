@@ -680,6 +680,76 @@ def test_user_config_smart_sync_skips_without_manifest_server(
 
 
 @pytest.mark.parametrize(
+    "standalone_url, is_local, argv, expected_smart_sync",
+    [
+        ("https://example.com/snap.xml", False, [], False),
+        ("file:///tmp/snap.xml", False, [], False),
+        (None, True, [], False),
+        ("https://example.com/snap.xml", False, ["-s"], True),
+        (None, True, ["-s"], True),
+    ],
+)
+def test_pinned_manifest_suppresses_default_smart_sync(
+    tmp_path: Path,
+    standalone_url: Optional[str],
+    is_local: bool,
+    argv: List[str],
+    expected_smart_sync: bool,
+) -> None:
+    """Standalone and local snapshot manifests suppress default Smart Sync."""
+    repodir = tmp_path / ".repo"
+    manifests_dir = repodir / "manifests"
+    gitdir = repodir / "manifests.git"
+    manifests_dir.mkdir(parents=True)
+    gitdir.mkdir(parents=True)
+
+    config_lines = [
+        '[remote "origin"]',
+        "\turl = https://localhost:0/manifest",
+        "[repo]",
+        "\tsmartsync = true",
+        "\tsmartsyncdefault = explicit",
+    ]
+    if standalone_url:
+        config_lines.extend(["[manifest]", f"\tstandalone = {standalone_url}"])
+    (gitdir / "config").write_text("\n".join(config_lines) + "\n")
+
+    xml_body = (
+        "<manifest>"
+        '<remote name="origin" fetch="http://localhost" />'
+        '<default remote="origin" revision="main" sync-smartsync="true" />'
+        '<manifest-server url="http://localhost/ms" />'
+        "</manifest>"
+    )
+    if is_local:
+        target = tmp_path / "snapshot.xml"
+        target.write_text(xml_body)
+        include_name = str(target)
+    else:
+        (manifests_dir / "default.xml").write_text(xml_body)
+        include_name = "default.xml"
+
+    manifest_file = repodir / manifest_xml.MANIFEST_FILE_NAME
+    manifest_file.write_text(
+        f'<manifest><include name="{include_name}" /></manifest>'
+    )
+    manifest = manifest_xml.XmlManifest(str(repodir), str(manifest_file))
+
+    user_cfg = mock.MagicMock()
+    user_cfg.GetBoolean.return_value = True
+
+    cmd = sync.Sync(manifest=manifest)
+    opts, args = cmd.OptionParser.parse_args(argv)
+    cmd.ValidateOptions(opts, args)
+    with mock.patch.object(
+        git_config.RepoConfig, "ForUser", return_value=user_cfg
+    ):
+        implicit = cmd._ResolveSmartSyncOption(opts, manifest)
+    assert opts.smart_sync == expected_smart_sync
+    assert not implicit
+
+
+@pytest.mark.parametrize(
     "argv, config_smart_sync, user_pref, sync_smartsync_manifest, "
     "manifest_server, expected_smart_sync, expected_implicit",
     [

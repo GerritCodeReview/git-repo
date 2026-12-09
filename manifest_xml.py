@@ -1033,6 +1033,12 @@ https://gerrit.googlesource.com/git-repo/+/HEAD/docs/manifest-format.md
         return self._manifest_server_helper
 
     @property
+    def is_local_manifest(self) -> bool:
+        """Whether the manifest was linked from outside .repo/manifests."""
+        self._Load()
+        return self._is_local_manifest
+
+    @property
     def CloneBundle(self):
         clone_bundle = self.manifestProject.clone_bundle
         if clone_bundle is None:
@@ -1192,6 +1198,7 @@ https://gerrit.googlesource.com/git-repo/+/HEAD/docs/manifest-format.md
         self.branch = None
         self._manifest_server = None
         self._manifest_server_helper = None
+        self._is_local_manifest = False
 
     def Load(self):
         """Read the manifest into memory."""
@@ -1227,6 +1234,14 @@ https://gerrit.googlesource.com/git-repo/+/HEAD/docs/manifest-format.md
 
                 # The manifestFile was specified by the user which is why we
                 # allow include paths to point anywhere.
+                if (
+                    not override
+                    and os.path.islink(self.manifestFile)
+                    and self._IsOutsideDir(
+                        self.manifestFile, self.manifestProject.worktree
+                    )
+                ):
+                    self._is_local_manifest = True
                 nodes = []
                 nodes.append(
                     self._ParseManifestXml(
@@ -1234,6 +1249,7 @@ https://gerrit.googlesource.com/git-repo/+/HEAD/docs/manifest-format.md
                         self.manifestProject.worktree,
                         parent_groups=parent_groups,
                         restrict_includes=False,
+                        track_local_manifest=not override,
                     )
                 )
 
@@ -1305,6 +1321,16 @@ https://gerrit.googlesource.com/git-repo/+/HEAD/docs/manifest-format.md
                         submanifest_depth=submanifest_depth + 1,
                     )
 
+    @staticmethod
+    def _IsOutsideDir(path: str, root: str) -> bool:
+        """Return True if |path| resolves outside |root|."""
+        real_root = os.path.realpath(root)
+        real_path = os.path.realpath(path)
+        try:
+            return os.path.commonpath([real_root, real_path]) != real_root
+        except ValueError:
+            return True
+
     def _ParseManifestXml(
         self,
         path,
@@ -1312,6 +1338,7 @@ https://gerrit.googlesource.com/git-repo/+/HEAD/docs/manifest-format.md
         parent_groups=None,
         restrict_includes=True,
         parent_node=None,
+        track_local_manifest: bool = False,
     ):
         """Parse a manifest XML and return the computed nodes.
 
@@ -1375,6 +1402,10 @@ https://gerrit.googlesource.com/git-repo/+/HEAD/docs/manifest-format.md
                         "include [%s/]%s doesn't exist or isn't a file"
                         % (include_root, name)
                     )
+                if track_local_manifest and self._IsOutsideDir(
+                    fp, include_root
+                ):
+                    self._is_local_manifest = True
                 try:
                     nodes.extend(
                         self._ParseManifestXml(
