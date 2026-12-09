@@ -259,6 +259,8 @@ This is placed in the user's home directory by default but can be changed by
 setting `REPO_CONFIG_DIR`.
 
 *   `.repoconfig/`: Repo's per-user directory for all random config files/state.
+*   `.repoconfig/abfs-banner-count`: Counter file tracking how many times the
+    Googler ABFS notice banner has been displayed.
 *   `.repoconfig/config`: Per-user settings using [git-config] file format.
     Managed with `repo config`; see [repoconfig.md](./repoconfig.md) for the
     available settings.

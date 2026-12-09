@@ -26,11 +26,14 @@ import netrc
 import optparse
 import os
 import shlex
+import shutil
 import signal
+import socket
 import sys
+import tempfile
 import textwrap
 import time
-from typing import Optional
+from typing import Optional, TextIO
 import urllib.request
 
 import repo_logging
@@ -90,6 +93,17 @@ elif sys.version_info < MIN_PYTHON_VERSION_SOFT:
 
 KEYBOARD_INTERRUPT_EXIT = 128 + signal.SIGINT
 MAX_PRINT_ERRORS = 5
+
+_ABFS_BANNER_MAX_RUNS = 3
+_ABFS_BANNER_COUNT_FILE = "abfs-banner-count"
+_ABFS_WORKSPACE_MARKER = ".abfs.ws"
+_GOOGLER_HOSTNAME_SUFFIXES = (".google.com", ".googler.com", ".googlers.com")
+_ABFS_BANNER = """\
+==============================================================================
+Notice for Googlers: Try ABFS (go/abfs) - a much faster, lighter-weight
+alternative to the traditional `repo` tool.
+==============================================================================
+"""
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(errors="surrogateescape")
@@ -906,6 +920,102 @@ def init_http():
     urllib.request.install_opener(urllib.request.build_opener(*handlers))
 
 
+def _IsGooglerEnvironment() -> bool:
+    """Return True if running in a Googler environment."""
+    try:
+        hostname = socket.gethostname().lower().rstrip(".")
+    except OSError:
+        hostname = ""
+    if hostname.endswith(_GOOGLER_HOSTNAME_SUFFIXES):
+        return True
+    return shutil.which("gcert") is not None
+
+
+def _IsInAbfsWorkspace(start_dir: Optional[str] = None) -> bool:
+    """Return True if start_dir or an ancestor contains an ABFS marker."""
+    if start_dir is None:
+        try:
+            start_dir = os.getcwd()
+        except OSError:
+            return False
+    cur = os.path.abspath(start_dir)
+    while True:
+        if os.path.exists(os.path.join(cur, _ABFS_WORKSPACE_MARKER)):
+            return True
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
+
+
+def _AbfsBannerCountPath() -> str:
+    """Return the path to the persisted ABFS banner run count file."""
+    repo_config_dir = os.getenv("REPO_CONFIG_DIR") or os.path.expanduser("~")
+    return os.path.join(repo_config_dir, ".repoconfig", _ABFS_BANNER_COUNT_FILE)
+
+
+def _MaybeShowAbfsBanner(
+    stream: Optional[TextIO] = None, start_dir: Optional[str] = None
+) -> bool:
+    """Display the ABFS notice banner to Googlers for the first few runs.
+
+    Returns:
+        True if the banner was displayed, False otherwise.
+    """
+    if stream is None:
+        stream = sys.stderr
+
+    try:
+        if not stream.isatty():
+            return False
+    except (AttributeError, OSError, ValueError):
+        return False
+
+    if not _IsGooglerEnvironment():
+        return False
+
+    count_path = _AbfsBannerCountPath()
+    try:
+        with open(count_path, encoding="utf-8") as fp:
+            raw = fp.read().strip()
+        count = max(0, int(raw))
+    except (FileNotFoundError, ValueError):
+        count = 0
+    except OSError:
+        return False
+
+    if count >= _ABFS_BANNER_MAX_RUNS:
+        return False
+
+    if _IsInAbfsWorkspace(start_dir):
+        return False
+
+    config_dir = os.path.dirname(count_path)
+    tmp_path = None
+    try:
+        os.makedirs(config_dir, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=config_dir,
+            prefix=f".{_ABFS_BANNER_COUNT_FILE}.",
+            delete=False,
+        ) as fp:
+            tmp_path = fp.name
+            fp.write(f"{count + 1}\n")
+        os.replace(tmp_path, count_path)
+    except OSError:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        return False
+
+    print(_ABFS_BANNER, file=stream, end="")
+    return True
+
+
 def _Main(argv):
     result = 0
 
@@ -941,6 +1051,8 @@ def _Main(argv):
 
         if gopts.trace_to_stderr:
             repo_trace.SetTraceToStderr()
+
+        _MaybeShowAbfsBanner()
 
         result = repo._Run(name, gopts, argv) or 0
     except error.RepoExitError as e:
