@@ -700,8 +700,22 @@ def test_smart_sync_default_explicit(
         assert len(requests) == 5
         assert client.head("foo") == tot
 
-        # Without <manifest-server>, sync falls through to regular ToT.
+        # Without <manifest-server>, sync falls through to regular ToT even
+        # when per-user sync.smartsync=true is configured.
         client.init(host.manifest_url, "-b", "no-server")
         client.sync()
+        assert len(requests) == 5
+        assert client.head("foo") == tot
+
+        (cfg_dir / ".repoconfig" / "config").write_text(
+            "[sync]\n\tsmartsync = true\n"
+        )
+        saved_env = dict(client.env)
+        client.env["REPO_CONFIG_DIR"] = str(cfg_dir)
+        try:
+            res = client.sync()
+        finally:
+            client.env = saved_env
+        assert "does not define <manifest-server>" in res.stderr
         assert len(requests) == 5
         assert client.head("foo") == tot

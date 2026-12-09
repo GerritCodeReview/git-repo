@@ -2747,6 +2747,10 @@ later is required to fix a server side protocol bug.
         manifest_pref = getattr(manifest.default, "sync_smartsync", None)
         if not isinstance(manifest_pref, bool):
             manifest_pref = None
+        manifest_server = getattr(manifest, "manifest_server", None)
+        has_manifest_server = isinstance(manifest_server, str) and bool(
+            manifest_server
+        )
         default_allowed = (
             opt.smart_sync is None
             and not opt.smart_tag
@@ -2762,16 +2766,20 @@ later is required to fix a server side protocol bug.
                 opt.smart_sync = checkout_pref
                 implicit = checkout_pref and not explicit_default
             elif user_pref is not None:
-                opt.smart_sync = user_pref
+                if user_pref and not has_manifest_server:
+                    logger.warning(
+                        "warning: sync.smartsync is enabled, but the manifest "
+                        "does not define <manifest-server>; syncing ToT"
+                    )
+                    opt.smart_sync = False
+                else:
+                    opt.smart_sync = user_pref
                 implicit = False
             elif manifest_pref is not None:
                 opt.smart_sync = manifest_pref
                 implicit = manifest_pref and not explicit_default
             elif explicit_default:
-                manifest_server = getattr(manifest, "manifest_server", None)
-                opt.smart_sync = isinstance(manifest_server, str) and bool(
-                    manifest_server
-                )
+                opt.smart_sync = has_manifest_server
                 implicit = False
             else:
                 opt.smart_sync = False

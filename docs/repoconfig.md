@@ -85,8 +85,10 @@ Likewise `sync.smartsync=true` is overridden by `--no-smart-sync`.
 A Smart Sync enabled by `sync.smartsync=true` is treated as an explicit
 request: it is subject to the same restrictions as `-s` (it is skipped when
 `-l`/`--local-only`, `-m`/`--manifest-name`, `-t`/`--smart-tag` or
-`--superproject-revision` is used), and a failure to obtain a manifest from
-the server fails the sync instead of silently falling back to ToT.
+`--superproject-revision` is used), and when `<manifest-server>` is defined, a
+failure to obtain a manifest from the server fails the sync instead of silently
+falling back to ToT.  If the checkout's manifest does not define
+`<manifest-server>`, repo logs a warning and proceeds with a normal ToT sync.
 
 `sync.smartsync` does not affect `-l`/`--local-only`: a local-only sync keeps
 whatever `smart_sync_override.xml` the previous network sync left behind.  See
