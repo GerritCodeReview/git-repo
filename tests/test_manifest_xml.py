@@ -1993,3 +1993,42 @@ class TestNormalizeUrl:
             manifestUrl="ssh://git@github.com/org2/custom_manifest.git",
         )
         assert remote.resolvedFetchUrl == "ssh://git@github.com/org2"
+
+
+def test_is_local_manifest(repo_client: RepoClient, tmp_path: Path) -> None:
+    """Check is_local_manifest detection for external vs repo manifests."""
+    xml_body = (
+        "<manifest>"
+        '<remote name="r" fetch="http://localhost" />'
+        '<default remote="r" revision="main" />'
+        "</manifest>"
+    )
+    manifests_dir = Path(repo_client.manifest_dir)
+    (manifests_dir / "default.xml").write_text(xml_body)
+    manifest = manifest_xml.XmlManifest(
+        str(repo_client.repodir), str(repo_client.manifest_file)
+    )
+    manifest.Link("default.xml")
+    manifest.ClearOverride()
+    assert manifest.is_local_manifest is False
+
+    # A local_manifests file must not mark a normal checkout as local.
+    local_dir = Path(repo_client.repodir) / "local_manifests"
+    local_dir.mkdir(exist_ok=True)
+    (local_dir / "extra.xml").write_text("<manifest></manifest>")
+    manifest.Unload()
+    assert manifest.is_local_manifest is False
+
+    # Absolute path outside .repo/manifests (e.g. repo init -m ~/snap.xml).
+    snap = tmp_path / "snapshot.xml"
+    snap.write_text(xml_body)
+    manifest.Link(str(snap))
+    manifest.ClearOverride()
+    assert manifest.is_local_manifest is True
+
+    # Relative path escaping .repo/manifests.
+    rel_snap = Path(repo_client.repodir) / "rel_snap.xml"
+    rel_snap.write_text(xml_body)
+    manifest.Link("../rel_snap.xml")
+    manifest.ClearOverride()
+    assert manifest.is_local_manifest is True
