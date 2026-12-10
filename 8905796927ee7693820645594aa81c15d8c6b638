@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c39e80aa_8d37bc6c",
+        "filename": "subcmds/sync.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 1659,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-10T11:06:38Z",
+      "side": 1,
+      "message": "Nit: Progress writes to stderr, so redirecting only stderr still prints a leading `\\r` on stdout. Checking `can_redraw` on both streams avoids that when stderr isn\u0027t a terminal.",
+      "isAi": true,
+      "revId": "8905796927ee7693820645594aa81c15d8c6b638",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
