@@ -34,6 +34,42 @@
       "parentUuid": "ff03bf34_1138e61d",
       "revId": "7eb17a1424f65bbd100c184099c6813ce03056b4",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "67bc0a98_8f382f42",
+        "filename": "tests/e2e/harness.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 319,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-10T10:25:01Z",
+      "side": 1,
+      "message": "Calling `proc.poll()` here reaps the leader immediately and sets `proc.returncode`, so `_kill_process_group()` in `run_on_terminal()`\u0027s `finally` block skips `os.killpg()` whenever `proc` exits before a descendant (for example, `pager._ForkPager()` when the pager exits before the forked `repo` child, or `test_run_on_terminal_background_process`, which has to kill the child manually). Where `os.waitid` is available, check for exit without reaping via `os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)` so the PID cannot be reused, then invoke `_kill_process_group(proc)` once exited to terminate surviving group members while preserving the leader\u0027s exit status (falling back to `proc.poll()` otherwise).",
+      "isAi": true,
+      "revId": "7eb17a1424f65bbd100c184099c6813ce03056b4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "02f47c80_1a7e3f46",
+        "filename": "tests/e2e/test_harness.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 374,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-10T10:25:01Z",
+      "side": 1,
+      "message": "Nit: this only checks the leader PID, so replacing `os.killpg()` with `proc.kill()` in `_kill_process_group()` would still pass every test here. Having one timeout case spawn a sleeping grandchild and asserting its PID is also gone would cover process-group cleanup directly.",
+      "isAi": true,
+      "revId": "7eb17a1424f65bbd100c184099c6813ce03056b4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     }
   ]
 }
