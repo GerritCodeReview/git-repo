@@ -1,0 +1,58 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "8730530e_52deacd7",
+        "filename": "progress.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 221,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-10T10:46:04Z",
+      "side": 1,
+      "message": "Small edge case: `self._show` starts as `not delay`, so with `delay\u003dFalse` calling `display_message()` before the first `update()` will still treat a line as drawn, send `\\r\\x1b[2K`, and print `0% ... None`. Not an issue for the only caller right now since `sync.py` calls `pm.update()` right before this, so non-blocking, though a `self._drawn` flag flipped in `update()` and cleared in `end()` (with a quick test case) would avoid the surprise.",
+      "isAi": true,
+      "revId": "c5f8d1e9eed30720453a6f0cb71f120e77a6a4a4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "80f786d1_8367fcc6",
+        "filename": "tests/test_progress.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 86,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-10T10:46:04Z",
+      "side": 1,
+      "message": "nit: let\u0027s patch `repo_trace.IsTraceToStderr` to `False` here too like the other two tests. `disable_repo_trace` in `tests/conftest.py` doesn\u0027t reset `_TRACE_TO_STDERR`, so a prior test flipping it would trip `ended` and hide failures in `not-drawn-yet`.",
+      "isAi": true,
+      "revId": "c5f8d1e9eed30720453a6f0cb71f120e77a6a4a4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "bf943898_611ac9f0",
+        "filename": "tests/test_progress.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 127,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-10T10:46:04Z",
+      "side": 1,
+      "message": "nit: `pm.end()` doesn\u0027t join `_update_thread`, so the thread can still be running `update(inc\u003d0)` when the patches get torn down. Worth adding `if pm._update_thread.ident is not None: pm._update_thread.join(timeout\u003d5)` here.",
+      "isAi": true,
+      "revId": "c5f8d1e9eed30720453a6f0cb71f120e77a6a4a4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
