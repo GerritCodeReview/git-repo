@@ -1,0 +1,58 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "05316c5d_3002a9a1",
+        "filename": "repo",
+        "patchSetId": 2
+      },
+      "lineNbr": 525,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-10T11:35:37Z",
+      "side": 1,
+      "message": "Nit: Special-casing `ANTIGRAVITY_AGENT` right next to \"keep this list short\" might invite requests for other agent-specific variables. Can Antigravity emit `AI_AGENT` instead, or is this needed as a stopgap?",
+      "isAi": true,
+      "revId": "e09a72e72d7c761fd75b38f40f19bbca4d5dc2b7",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "e15deb53_df2271ad",
+        "filename": "tests/e2e/test_harness.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 245,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-10T11:35:37Z",
+      "side": 1,
+      "message": "Nit: Because this list is hardcoded, adding an entry to `AGENT_ENV_VARS` without updating `harness.py` won\u0027t fail this test. Reading it inside the test body avoids drift while still skipping launcher load at collection time.",
+      "isAi": true,
+      "revId": "e09a72e72d7c761fd75b38f40f19bbca4d5dc2b7",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ce927ed1_7f4b7259",
+        "filename": "tests/test_wrapper.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 368,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-10T11:35:37Z",
+      "side": 1,
+      "message": "Nit: Snapshot `os.environ` before calling `run_git` so mutating it in place would fail this assertion.",
+      "isAi": true,
+      "revId": "e09a72e72d7c761fd75b38f40f19bbca4d5dc2b7",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
