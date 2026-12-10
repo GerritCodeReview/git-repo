@@ -16,6 +16,41 @@
       "message": "this doesn\u0027t seem appropriate in the OSS project at all\n\nit also doesn\u0027t follow how we\u0027ve tracked state/counters in the past.  don\u0027t create flag files, use .repoconfig/config akin to superprojectChoiceExpire.",
       "revId": "ad516e35d15c952c29f505a9b289ecc0661581dd",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "9f3bc145_4685a4b2",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1080410
+      },
+      "writtenOn": "2026-12-10T22:23:12Z",
+      "side": 1,
+      "message": "\u003e this doesn\u0027t seem appropriate in the OSS project at all\n\nCan you say more. This banner is only displayed for Googlers. Once majority switch over to abfs, I can come back and clean this up.\n\n\u003e it also doesn\u0027t follow how we\u0027ve tracked state/counters in the past. don\u0027t create flag files, use .repoconfig/config akin to superprojectChoiceExpire.\n\nDone",
+      "parentUuid": "97a923bc_8ee013dc",
+      "revId": "ad516e35d15c952c29f505a9b289ecc0661581dd",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "9abe6c80_6801cdf0",
+        "filename": "main.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 921,
+      "author": {
+        "id": 1080410
+      },
+      "writtenOn": "2026-12-10T22:23:12Z",
+      "side": 1,
+      "message": "note this is pattern use in depot_tools: https://chromium.googlesource.com/chromium/tools/depot_tools/+/9203db52a0a195866ea497d7a70ef00e1e482803/autoninja.py#85",
+      "revId": "ad516e35d15c952c29f505a9b289ecc0661581dd",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     }
   ]
 }
