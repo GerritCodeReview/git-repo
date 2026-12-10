@@ -58,6 +58,25 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "d265e262_283e182b",
+        "filename": "tests/e2e/test_harness.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 245,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-10T20:10:18Z",
+      "side": 1,
+      "message": "Done. The test reads AGENT_ENV_VARS from the launcher inside the test body.",
+      "parentUuid": "e15deb53_df2271ad",
+      "isAi": true,
+      "revId": "e09a72e72d7c761fd75b38f40f19bbca4d5dc2b7",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "ce927ed1_7f4b7259",
         "filename": "tests/test_wrapper.py",
         "patchSetId": 2
@@ -69,6 +88,25 @@
       "writtenOn": "2026-12-10T11:35:37Z",
       "side": 1,
       "message": "Nit: Snapshot `os.environ` before calling `run_git` so mutating it in place would fail this assertion.",
+      "isAi": true,
+      "revId": "e09a72e72d7c761fd75b38f40f19bbca4d5dc2b7",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ac76716e_980865d1",
+        "filename": "tests/test_wrapper.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 368,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-10T20:10:18Z",
+      "side": 1,
+      "message": "Done. The test snapshots os.environ before run_git and checks that it is unchanged afterwards.",
+      "parentUuid": "ce927ed1_7f4b7259",
       "isAi": true,
       "revId": "e09a72e72d7c761fd75b38f40f19bbca4d5dc2b7",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
