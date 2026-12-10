@@ -21,6 +21,25 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "73d00724_bb207414",
+        "filename": "progress.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 221,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-10T20:10:01Z",
+      "side": 1,
+      "message": "Done. Added a drawn flag (self._drawn) that update() sets when it writes a line and end() clears, and a no-update-yet test case.",
+      "parentUuid": "8730530e_52deacd7",
+      "isAi": true,
+      "revId": "c5f8d1e9eed30720453a6f0cb71f120e77a6a4a4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "80f786d1_8367fcc6",
         "filename": "tests/test_progress.py",
         "patchSetId": 2
@@ -39,6 +58,25 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "b1961a37_a9c2e053",
+        "filename": "tests/test_progress.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 86,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-10T20:10:01Z",
+      "side": 1,
+      "message": "Done. The test now patches IsTraceToStderr to False.",
+      "parentUuid": "80f786d1_8367fcc6",
+      "isAi": true,
+      "revId": "c5f8d1e9eed30720453a6f0cb71f120e77a6a4a4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "bf943898_611ac9f0",
         "filename": "tests/test_progress.py",
         "patchSetId": 2
@@ -50,6 +88,25 @@
       "writtenOn": "2026-12-10T10:46:04Z",
       "side": 1,
       "message": "nit: `pm.end()` doesn\u0027t join `_update_thread`, so the thread can still be running `update(inc\u003d0)` when the patches get torn down. Worth adding `if pm._update_thread.ident is not None: pm._update_thread.join(timeout\u003d5)` here.",
+      "isAi": true,
+      "revId": "c5f8d1e9eed30720453a6f0cb71f120e77a6a4a4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "858ef90a_bb242db8",
+        "filename": "tests/test_progress.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 127,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-10T20:10:01Z",
+      "side": 1,
+      "message": "Done. The test joins the thread if it was started, and asserts that it has stopped.",
+      "parentUuid": "bf943898_611ac9f0",
       "isAi": true,
       "revId": "c5f8d1e9eed30720453a6f0cb71f120e77a6a4a4",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
