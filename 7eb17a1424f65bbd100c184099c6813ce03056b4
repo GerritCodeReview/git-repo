@@ -56,6 +56,25 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "6c0b0d49_a82976a5",
+        "filename": "tests/e2e/harness.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 319,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-10T20:09:53Z",
+      "side": 1,
+      "message": "Done. The harness now checks for exit without reaping (os.waitid with WNOWAIT, falling back to poll()), and kills the process group as soon as the command has exited. test_run_on_terminal_background_process now puts its child in a session of its own, as a daemon would be, since the harness kills the rest.",
+      "parentUuid": "67bc0a98_8f382f42",
+      "isAi": true,
+      "revId": "7eb17a1424f65bbd100c184099c6813ce03056b4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "02f47c80_1a7e3f46",
         "filename": "tests/e2e/test_harness.py",
         "patchSetId": 1
@@ -67,6 +86,25 @@
       "writtenOn": "2026-12-10T10:25:01Z",
       "side": 1,
       "message": "Nit: this only checks the leader PID, so replacing `os.killpg()` with `proc.kill()` in `_kill_process_group()` would still pass every test here. Having one timeout case spawn a sleeping grandchild and asserting its PID is also gone would cover process-group cleanup directly.",
+      "isAi": true,
+      "revId": "7eb17a1424f65bbd100c184099c6813ce03056b4",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "6f8652db_21a7b42e",
+        "filename": "tests/e2e/test_harness.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 374,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-10T20:09:53Z",
+      "side": 1,
+      "message": "Done. Added test_run_on_terminal_kills_process_group, for a command that exits and for one that times out. It watches a FIFO that a child of the command holds open rather than the child\u0027s PID, since a killed process can linger as a zombie.",
+      "parentUuid": "02f47c80_1a7e3f46",
       "isAi": true,
       "revId": "7eb17a1424f65bbd100c184099c6813ce03056b4",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
