@@ -21,6 +21,25 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "c4742946_9dceb3c6",
+        "filename": "repo",
+        "patchSetId": 2
+      },
+      "lineNbr": 525,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-10T18:26:41Z",
+      "side": 1,
+      "message": "Stopgap. Antigravity sets ANTIGRAVITY_AGENT\u003d1 on every command today and doesn\u0027t set AI_AGENT yet; the entry can go once it does.",
+      "parentUuid": "05316c5d_3002a9a1",
+      "isAi": true,
+      "revId": "e09a72e72d7c761fd75b38f40f19bbca4d5dc2b7",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "e15deb53_df2271ad",
         "filename": "tests/e2e/test_harness.py",
         "patchSetId": 2
