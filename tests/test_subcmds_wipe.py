@@ -13,7 +13,9 @@
 # limitations under the License.
 
 import os
+from pathlib import Path
 import shutil
+from typing import List
 from unittest import mock
 
 import pytest
@@ -259,6 +261,125 @@ def test_wipe_with_uncommitted_changes_with_force_uncommitted(tmp_path):
     p1 = _create_mock_project(str(tmp_path), "project/one", has_changes=True)
     _run_wipe([p1], ["project/one"], options=["--force-uncommitted"])
 
+    assert not os.path.exists(p1.worktree)
+    assert not os.path.exists(p1.gitdir)
+    assert not os.path.exists(p1.objdir)
+
+
+@pytest.mark.parametrize("options", [[], ["--force"]])
+def test_wipe_rejects_linked_worktree(
+    tmp_path: Path, options: List[str]
+) -> None:
+    """repo wipe refuses external linked worktrees even with --force."""
+    linked = _create_mock_project(str(tmp_path), "project/linked")
+    normal = _create_mock_project(str(tmp_path), "project/normal")
+
+    with mock.patch.object(
+        type(linked),
+        "IsLinkedWorktree",
+        new_callable=mock.PropertyMock,
+        return_value=True,
+    ):
+        with pytest.raises(wipe.Error) as exc_info:
+            _run_wipe(
+                [linked, normal],
+                ["project/linked", "project/normal"],
+                options=options,
+            )
+
+    msg = str(exc_info.value)
+    assert "linked git worktrees" in msg
+    assert "project/linked" in msg
+    assert "project/normal" not in msg
+    assert "then run" in msg
+    assert "or run" not in msg
+    assert "main checkout" in msg
+    linked.DeleteWorktree.assert_not_called()
+    normal.DeleteWorktree.assert_not_called()
+    assert os.path.exists(linked.worktree)
+    assert os.path.exists(linked.gitdir)
+    assert os.path.exists(linked.objdir)
+    assert os.path.exists(normal.worktree)
+
+
+@pytest.mark.parametrize("options", [[], ["--force"]])
+def test_wipe_rejects_main_checkout_with_linked_worktrees(
+    tmp_path: Path, options: List[str]
+) -> None:
+    """repo wipe refuses main checkouts with active linked worktrees."""
+    with_wt = _create_mock_project(str(tmp_path), "project/main")
+    normal = _create_mock_project(str(tmp_path), "project/normal")
+    os.makedirs(os.path.join(with_wt.gitdir, "worktrees", "wt1"))
+
+    with pytest.raises(wipe.Error) as exc_info:
+        _run_wipe(
+            [with_wt, normal],
+            ["project/main", "project/normal"],
+            options=options,
+        )
+
+    msg = str(exc_info.value)
+    assert "active linked git worktrees" in msg
+    assert "project/main" in msg
+    assert "project/normal" not in msg
+    assert "git worktree remove" in msg
+    with_wt.DeleteWorktree.assert_not_called()
+    normal.DeleteWorktree.assert_not_called()
+    assert os.path.exists(with_wt.worktree)
+    assert os.path.exists(with_wt.gitdir)
+    assert os.path.exists(with_wt.objdir)
+    assert os.path.exists(normal.worktree)
+
+
+def test_wipe_allows_repo_managed_worktree(tmp_path: Path) -> None:
+    """repo wipe still works for repo --worktree projects."""
+    p1 = _create_mock_project(str(tmp_path), "project/wt")
+    p1.use_git_worktrees = True
+    wt_admin = os.path.join(p1.gitdir, "worktrees", "wt")
+    os.makedirs(wt_admin)
+    Path(os.path.join(wt_admin, "gitdir")).write_text(
+        os.path.join(p1.worktree, ".git") + "\n"
+    )
+    with mock.patch.object(
+        type(p1),
+        "IsLinkedWorktree",
+        new_callable=mock.PropertyMock,
+        return_value=True,
+    ):
+        _run_wipe([p1], ["project/wt"])
+
+    assert not os.path.exists(p1.worktree)
+    assert not os.path.exists(p1.gitdir)
+    assert not os.path.exists(p1.objdir)
+
+
+def test_wipe_rejects_repo_managed_worktree_with_external_linked_worktree(
+    tmp_path: Path,
+) -> None:
+    """repo wipe rejects repo --worktree if an external worktree shares it."""
+    p1 = _create_mock_project(str(tmp_path), "project/wt")
+    p1.use_git_worktrees = True
+    managed_admin = os.path.join(p1.gitdir, "worktrees", "wt")
+    ext_admin = os.path.join(p1.gitdir, "worktrees", "ext")
+    os.makedirs(managed_admin)
+    os.makedirs(ext_admin)
+    Path(os.path.join(managed_admin, "gitdir")).write_text(
+        os.path.join(p1.worktree, ".git") + "\n"
+    )
+    Path(os.path.join(ext_admin, "gitdir")).write_text(
+        str(tmp_path / "external_wt" / ".git") + "\n"
+    )
+
+    with pytest.raises(wipe.Error) as exc_info:
+        _run_wipe([p1], ["project/wt"])
+
+    assert "active linked git worktrees" in str(exc_info.value)
+    p1.DeleteWorktree.assert_not_called()
+    assert os.path.exists(p1.gitdir)
+
+    # Removing the external linked worktree allows wiping the managed project.
+    shutil.rmtree(ext_admin)
+    _run_wipe([p1], ["project/wt"])
     assert not os.path.exists(p1.worktree)
     assert not os.path.exists(p1.gitdir)
     assert not os.path.exists(p1.objdir)
