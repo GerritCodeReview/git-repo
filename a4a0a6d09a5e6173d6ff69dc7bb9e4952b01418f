@@ -21,6 +21,25 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "b8aa4fc7_a660ddf1",
+        "filename": "subcmds/init.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 367,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:19:56Z",
+      "side": 1,
+      "message": "Left as is, since that case is rare.",
+      "parentUuid": "09e5bdfe_d4181160",
+      "isAi": true,
+      "revId": "a4a0a6d09a5e6173d6ff69dc7bb9e4952b01418f",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "24fda913_50a3f06a",
         "filename": "subcmds/init.py",
         "patchSetId": 3
@@ -39,6 +58,25 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "37d9030b_981ea27c",
+        "filename": "subcmds/init.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 369,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:19:56Z",
+      "side": 1,
+      "message": "Done.",
+      "parentUuid": "24fda913_50a3f06a",
+      "isAi": true,
+      "revId": "a4a0a6d09a5e6173d6ff69dc7bb9e4952b01418f",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "c5dd870c_01469daa",
         "filename": "subcmds/init.py",
         "patchSetId": 3
@@ -50,6 +88,25 @@
       "writtenOn": "2026-12-11T12:07:52Z",
       "side": 1,
       "message": "Nit: Should `repo init -q` skip this note to match the other `opt.quiet` checks here? If printing it is intentional because humans still get prompted, a brief comment would help.",
+      "isAi": true,
+      "revId": "a4a0a6d09a5e6173d6ff69dc7bb9e4952b01418f",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3f3314f9_e1b0750e",
+        "filename": "subcmds/init.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 443,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:19:56Z",
+      "side": 1,
+      "message": "Printing it is intentional; added the comment.",
+      "parentUuid": "c5dd870c_01469daa",
       "isAi": true,
       "revId": "a4a0a6d09a5e6173d6ff69dc7bb9e4952b01418f",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
