@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "b15c410b_f466f210",
+        "filename": "docs/agent-sessions.md",
+        "patchSetId": 3
+      },
+      "lineNbr": 55,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-11T11:35:01Z",
+      "side": 1,
+      "message": "Nit: Say \"when stdin or stdout is not a terminal\" to match `RunPager` (and the commit message).",
+      "isAi": true,
+      "revId": "b4da17feff5e6184fc955be48e36e0b34563c5bd",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
