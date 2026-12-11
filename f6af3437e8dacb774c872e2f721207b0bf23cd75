@@ -1,0 +1,40 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "245a99f5_49974953",
+        "filename": "subcmds/upload.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 454,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-11T12:53:12Z",
+      "side": 1,
+      "message": "Nit: Stopping before the `(y/N)?` line drops `remote.review`, so the caller doesn\u0027t see which server URL `--yes` will upload to. Printing `to {remote.review}` right above keeps parity with what a human sees.",
+      "isAi": true,
+      "revId": "f6af3437e8dacb774c872e2f721207b0bf23cd75",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "a62ab99b_68c71725",
+        "filename": "tests/e2e/test_terminal.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 588,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-11T12:53:12Z",
+      "side": 1,
+      "message": "Nit: Passing `y\\nno\\n` in agent mode lets a fall-through at the first prompt still pass at the second. Asserting the `(y/N)?` prompt matches `not agent and not autoupload` catches that.",
+      "isAi": true,
+      "revId": "f6af3437e8dacb774c872e2f721207b0bf23cd75",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
