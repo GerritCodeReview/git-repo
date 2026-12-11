@@ -69,6 +69,7 @@ import progress
 from project import DeleteWorktreeError
 from project import Project
 from project import RemoteSpec
+from project import ResolveDotGitPointer
 from project import SyncBuffer
 import repo_logging
 import repo_trace
@@ -303,19 +304,10 @@ def _FlattenDeleteWorktreeError(err: DeleteWorktreeError) -> List[Exception]:
 def _ResolveDotGit(dotgit: str) -> Optional[str]:
     """Return the normalized resolved gitdir path for a worktree `.git`."""
     if os.path.isfile(dotgit) and not platform_utils.islink(dotgit):
-        try:
-            with open(dotgit, encoding="utf-8", errors="replace") as fp:
-                line = fp.readline()
-        except OSError:
-            return None
-        if not line.startswith("gitdir:"):
-            return None
-        target = line.split(":", 1)[1].strip()
+        target = ResolveDotGitPointer(dotgit)
         if not target:
             return None
-        return os.path.normcase(
-            os.path.realpath(os.path.join(os.path.dirname(dotgit), target))
-        )
+        return os.path.normcase(os.path.realpath(target))
     if os.path.exists(dotgit):
         return os.path.normcase(os.path.realpath(dotgit))
     return None
