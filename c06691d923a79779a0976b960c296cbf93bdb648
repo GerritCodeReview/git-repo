@@ -1,6 +1,23 @@
 {
   "comments": [
     {
+      "unresolved": true,
+      "key": {
+        "uuid": "bd78084e_01aae556",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1088583
+      },
+      "writtenOn": "2026-12-11T20:39:47Z",
+      "side": 1,
+      "message": "let\u0027s abandon this CL since we\u0027re not logging, and rebase https://gerrit-review.git.corp.google.com/c/git-repo/+/662175 onto https://gerrit-review.git.corp.google.com/c/git-repo/+/662173/3",
+      "revId": "c06691d923a79779a0976b960c296cbf93bdb648",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
       "unresolved": false,
       "key": {
         "uuid": "5dcb025b_11da9599",
