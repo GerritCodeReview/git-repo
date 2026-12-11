@@ -250,6 +250,135 @@ def ResolveWorktreeCommonDir(worktree_gitdir: str) -> Optional[str]:
     return None
 
 
+def IsWorktreeBackRefMatching(worktree: str, worktree_gitdir: str) -> bool:
+    """Return whether |worktree_gitdir|/gitdir points to |worktree|/.git."""
+    backref_path = os.path.join(worktree_gitdir, "gitdir")
+    try:
+        with open(backref_path, encoding="utf-8", errors="replace") as fp:
+            raw_backref = fp.readline().strip()
+    except OSError:
+        return False
+    if not raw_backref:
+        return False
+    resolved_backref = os.path.normcase(
+        os.path.realpath(os.path.join(worktree_gitdir, raw_backref))
+    )
+    resolved_dotgit = os.path.normcase(
+        os.path.realpath(os.path.join(worktree, ".git"))
+    )
+    return resolved_backref == resolved_dotgit
+
+
+def _IsUnderDir(path: str, parent: str) -> bool:
+    """Return whether |path| is strictly inside |parent|."""
+    real_path = os.path.normcase(os.path.realpath(path))
+    real_parent = os.path.normcase(os.path.realpath(parent))
+    try:
+        return (
+            os.path.commonpath([real_path, real_parent]) == real_parent
+            and real_path != real_parent
+        )
+    except ValueError:
+        return False
+
+
+def IsRepoManagedWorktree(worktree: str, repodir: Optional[str]) -> bool:
+    """Return whether |worktree| is a repo-managed `--worktree` checkout."""
+    if not isinstance(repodir, str) or not repodir:
+        return False
+    target = ResolveDotGitPointer(os.path.join(worktree, ".git"))
+    if not target:
+        return False
+    common = ResolveWorktreeCommonDir(target)
+    if not common:
+        return False
+    return _IsUnderDir(
+        common, os.path.join(repodir, "worktrees")
+    ) and IsWorktreeBackRefMatching(worktree, target)
+
+
+def IsExternalLinkedWorktree(project: Any) -> bool:
+    """Return whether |project| is an external linked git worktree.
+
+    Returns True when `<worktree>/.git` is a `gitdir:` file pointing to a
+    separate worktree admin directory and the checkout is not managed by repo's
+    own `--worktree` mode (`use_git_worktrees`), or when an external linked
+    worktree is mounted over a `use_git_worktrees` project path.
+    """
+    if getattr(project, "IsLinkedWorktree", False) is not True:
+        return False
+    if getattr(project, "use_git_worktrees", False) is not True:
+        return True
+    worktree = getattr(project, "worktree", None)
+    get_wt_gitdir = getattr(project, "_GetWorktreeGitDir", None)
+    if not isinstance(worktree, str) or not callable(get_wt_gitdir):
+        return False
+    target = get_wt_gitdir()
+    if not isinstance(target, str):
+        return False
+    if not IsWorktreeBackRefMatching(worktree, target):
+        return True
+    gitdir = getattr(project, "gitdir", None)
+    if isinstance(gitdir, str) and platform_utils.isdir(gitdir):
+        common = ResolveWorktreeCommonDir(target)
+        if common and os.path.normcase(
+            os.path.realpath(common)
+        ) != os.path.normcase(os.path.realpath(gitdir)):
+            return True
+    return False
+
+
+def HasExternalLinkedWorktrees(project: Any) -> bool:
+    """Return whether |project|'s gitdir has active external linked worktrees.
+
+    For standard and `--use-local-gitdirs` checkouts, any admin directory under
+    `<gitdir>/worktrees/` belongs to an external linked worktree.  For repo's
+    `--worktree` checkouts (`use_git_worktrees`), entries pointing to known
+    repo-managed project worktrees are ignored so wiping a normal `--worktree`
+    project still succeeds.
+    """
+    if getattr(project, "HasLinkedWorktrees", False) is not True:
+        return False
+    if getattr(project, "use_git_worktrees", False) is not True:
+        return True
+    gitdir = getattr(project, "gitdir", None)
+    if not isinstance(gitdir, str) or not gitdir:
+        return False
+    worktrees_dir = os.path.join(gitdir, "worktrees")
+    if not platform_utils.isdir(worktrees_dir):
+        return False
+    known_worktrees: List[str] = []
+    worktree = getattr(project, "worktree", None)
+    if isinstance(worktree, str) and worktree:
+        known_worktrees.append(worktree)
+    manifest = getattr(project, "manifest", None)
+    name = getattr(project, "name", None)
+    get_projects = getattr(manifest, "GetProjectsWithName", None)
+    if isinstance(name, str) and callable(get_projects):
+        try:
+            siblings = get_projects(name, all_manifests=True)
+        except TypeError:
+            siblings = get_projects(name)
+        if isinstance(siblings, (list, tuple)):
+            for sibling in siblings:
+                sibling_wt = getattr(sibling, "worktree", None)
+                if isinstance(sibling_wt, str) and sibling_wt:
+                    known_worktrees.append(sibling_wt)
+    try:
+        entries = platform_utils.listdir(worktrees_dir)
+    except OSError:
+        return True
+    for entry in entries:
+        admin_dir = os.path.join(worktrees_dir, entry)
+        if not platform_utils.isdir(admin_dir):
+            continue
+        if not any(
+            IsWorktreeBackRefMatching(wt, admin_dir) for wt in known_worktrees
+        ):
+            return True
+    return False
+
+
 def sq(r):
     return "'" + r.replace("'", "'''") + "'"
 
@@ -1631,6 +1760,14 @@ class Project:
         ignore_remote_commits: bool = False,
     ) -> List[ReviewableBranch]:
         """List any branches which can be uploaded for review."""
+        if IsExternalLinkedWorktree(self):
+            current_branch = self.CurrentBranch
+            if not current_branch or (
+                selected_branch and selected_branch != current_branch
+            ):
+                return []
+            selected_branch = current_branch
+
         if selected_branch:
             branch = self.GetBranch(selected_branch)
             if not branch.LocalMerge:
@@ -1709,6 +1846,14 @@ class Project:
             branch = self.CurrentBranch
         if branch is None:
             raise error.GitError("not currently on a branch", project=self.name)
+        if IsExternalLinkedWorktree(self) and branch != self.CurrentBranch:
+            raise error.UploadError(
+                f'cannot upload branch "{branch}" from linked git worktree '
+                f"{self.RelPath(local=False)}: only the currently checked-out "
+                "branch can be uploaded from a linked worktree (run `repo "
+                "upload` from the main checkout instead)",
+                project=self.name,
+            )
 
         branch = self.GetBranch(branch)
         if not branch.LocalMerge:
@@ -2262,6 +2407,8 @@ class Project:
     def _CopyAndLinkFiles(self):
         if not self.worktree or not platform_utils.isdir(self.worktree):
             return
+        if IsExternalLinkedWorktree(self):
+            return
         for copyfile in self.copyfiles:
             copyfile._Copy()
         for linkfile in self.linkfiles:
@@ -2413,6 +2560,18 @@ class Project:
                 LocalSyncFail(
                     "repo.reprojectcmd does not support nested projects or "
                     "submodules",
+                    project=self.name,
+                )
+            )
+            return
+
+        if IsExternalLinkedWorktree(self):
+            fail(
+                LocalSyncFail(
+                    f"Cannot sync linked git worktree "
+                    f"{self.RelPath(local=False)}: sync from the main checkout "
+                    "instead and rebase this worktree (or remove the worktree "
+                    "first).",
                     project=self.name,
                 )
             )
@@ -2781,7 +2940,7 @@ class Project:
         Returns:
             True if the worktree was completely cleaned out.
         """
-        if not self.use_git_worktrees and self.IsLinkedWorktree:
+        if IsExternalLinkedWorktree(self):
             rel_path = self.RelPath(local=False)
             msg = (
                 f"error: {rel_path}: Cannot remove linked git worktree: "
@@ -2791,7 +2950,7 @@ class Project:
             logger.error(msg)
             raise DeleteWorktreeError(msg, project=self.name)
 
-        if not self.use_git_worktrees and self.HasLinkedWorktrees:
+        if HasExternalLinkedWorktrees(self):
             rel_path = self.RelPath(local=False)
             msg = (
                 f"error: {rel_path}: Cannot remove project with active linked "
@@ -3082,6 +3241,14 @@ class Project:
             True if the abandon succeeded; Raises GitCommandError if it didn't;
             None if the branch didn't exist.
         """
+        if IsExternalLinkedWorktree(self):
+            raise error.GitError(
+                f"cannot abandon branch in linked git worktree "
+                f"{self.RelPath(local=False)}: remove the worktree first or "
+                "delete the branch from the main checkout",
+                project=self.name,
+            )
+
         rev = git_refs.R_HEADS + name
         all_refs = self.bare_ref.all
         if rev not in all_refs:
@@ -3110,6 +3277,14 @@ class Project:
 
     def PruneHeads(self):
         """Prune any topic branches already merged into upstream."""
+        if IsExternalLinkedWorktree(self):
+            raise error.GitError(
+                f"cannot prune branches in linked git worktree "
+                f"{self.RelPath(local=False)}: remove the worktree first or "
+                "run `repo prune` from the main checkout",
+                project=self.name,
+            )
+
         kill = []
         left = self._allrefs
         cb = self.CurrentBranch

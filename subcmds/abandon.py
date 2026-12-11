@@ -20,6 +20,7 @@ import command
 import error
 import git_command
 import progress
+import project
 import repo_logging
 
 
@@ -99,6 +100,20 @@ It is equivalent to "git branch -D <branchname>".
             args[1:], all_manifests=not opt.this_manifest_only
         )
         _RelPath = lambda p: p.RelPath(local=opt.this_manifest_only)
+        linked = [
+            p for p in all_projects if project.IsExternalLinkedWorktree(p)
+        ]
+        if linked:
+            paths = "\n".join(f" - {_RelPath(p)}" for p in linked)
+            msg = (
+                "error: repo abandon does not support linked git worktrees; "
+                f"found:\n{paths}\n"
+                "Remove the linked worktree first "
+                "(`git worktree remove <path>`) or run `repo abandon` / "
+                "`git branch -D` from the main checkout."
+            )
+            logger.error(msg)
+            raise AbandonError(msg)
 
         def _ProcessResults(_pool, pm, states):
             for results, project_idx, errors in states:

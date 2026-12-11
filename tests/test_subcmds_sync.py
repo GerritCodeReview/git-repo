@@ -2192,7 +2192,7 @@ class SyncCommand(unittest.TestCase):
         )
         with self.assertRaises(error.SyncError):
             self._ExecuteUntilSync(["foo/bar"])
-        self.assertEqual(self.cmd.GetProjects.call_count, 2)
+        self.assertEqual(self.cmd.GetProjects.call_count, 3)
         _, kwargs = self.cmd.GetProjects.call_args
         self.assertEqual(kwargs.get("missing_ok"), True)
 
@@ -2202,6 +2202,71 @@ class SyncCommand(unittest.TestCase):
         for p in projects:
             p.Exists = False
         self.cmd.GetProjects.return_value = projects
+        phased, interleaved = self._ExecuteUntilSync([])
+        self.assertTrue(phased.called or interleaved.called)
+
+    def test_sync_rejects_linked_worktree_before_manifest_update(self) -> None:
+        """Ensure repo sync fails before mutating manifest or smart sync."""
+        p_linked = FakeProject("wt_proj")
+        p_linked.IsLinkedWorktree = True
+        p_linked.use_git_worktrees = False
+        self.cmd.GetProjects.return_value = [p_linked]
+        self.opt.mp_update = True
+        self.opt.smart_sync = True
+
+        with tempfile.TemporaryDirectory() as worktree:
+            self.manifest.manifestProject.worktree = worktree
+            override_path = Path(worktree) / "smart_sync_override.xml"
+            override_path.write_text("<manifest/>")
+            with mock.patch.object(
+                self.cmd, "_SmartSyncSetup"
+            ) as mock_smart, mock.patch.object(
+                self.cmd, "_UpdateAllManifestProjects"
+            ) as mock_mp_update, mock.patch.object(
+                self.cmd, "_UpdateRepoProject"
+            ) as mock_rp_update, mock.patch.object(
+                self.cmd, "_UpdateProjectsRevisionId"
+            ) as mock_rev_update, mock.patch.object(
+                self.cmd, "_SyncInterleaved"
+            ) as mock_sync, self.assertRaises(
+                error.SyncError
+            ) as e:
+                self.cmd.Execute(self.opt, [])
+            self.assertTrue(override_path.is_file())
+        self.assertIn("wt_proj", str(e.exception))
+        self.assertIn("linked git worktrees", str(e.exception))
+        self.assertIn("main checkout", str(e.exception))
+        mock_smart.assert_not_called()
+        mock_mp_update.assert_not_called()
+        mock_rp_update.assert_not_called()
+        mock_rev_update.assert_not_called()
+        mock_sync.assert_not_called()
+
+    def test_sync_pre_update_check_tolerates_new_project_arg(self) -> None:
+        """Ensure pre-update check ignores newly added args until reload."""
+        p_new = FakeProject("new_proj")
+        p_new.Exists = False
+        calls = {"count": 0}
+
+        def fake_get_projects(
+            args: List[str], **kwargs: Any
+        ) -> List[FakeProject]:
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise error.NoSuchProjectError("new_proj")
+            return [p_new]
+
+        self.cmd.GetProjects.side_effect = fake_get_projects
+        phased, interleaved = self._ExecuteUntilSync(["new_proj"])
+        self.assertTrue(phased.called or interleaved.called)
+
+    def test_sync_allows_repo_managed_worktree(self) -> None:
+        """Ensure repo sync still supports repo init --worktree checkouts."""
+        p_wt = FakeProject("repo_wt")
+        p_wt.IsLinkedWorktree = True
+        p_wt.use_git_worktrees = True
+        p_wt.Exists = False
+        self.cmd.GetProjects.return_value = [p_wt]
         phased, interleaved = self._ExecuteUntilSync([])
         self.assertTrue(phased.called or interleaved.called)
 
@@ -3976,6 +4041,66 @@ def test_update_project_list_continues_past_delete_worktree_failure(
     )
 
 
+def test_update_project_list_preserves_external_linked_worktree(
+    tmp_path: Path,
+) -> None:
+    """Obsolete external linked worktrees are rejected and never deleted."""
+    cmd, opt, manifest, project_list_path = _setup_update_project_list_cmd(
+        tmp_path
+    )
+    manifest.repodir = str(tmp_path / ".repo")
+    keep = FakeProject("keep")
+
+    # External linked worktree whose commondir is under .repo/projects/.
+    shared_gitdir = tmp_path / ".repo" / "projects" / "ext.git"
+    wt_admin = shared_gitdir / "worktrees" / "ext_wt"
+    wt_admin.mkdir(parents=True)
+    (wt_admin / "commondir").write_text("../..\n")
+    (wt_admin / "gitdir").write_text(str(tmp_path / "other" / ".git") + "\n")
+    ext_dir = tmp_path / "ext"
+    ext_dir.mkdir()
+    (ext_dir / ".git").write_text(f"gitdir: {wt_admin}\n")
+    (ext_dir / "file.txt").write_text("keep me\n")
+
+    # Repo-managed --worktree under .repo/worktrees/ with matching back-ref.
+    repo_wt_common = tmp_path / ".repo" / "worktrees" / "managed.git"
+    repo_wt_admin = repo_wt_common / "worktrees" / "managed"
+    repo_wt_admin.mkdir(parents=True)
+    (repo_wt_admin / "commondir").write_text("../..\n")
+    managed_dir = tmp_path / "managed"
+    managed_dir.mkdir()
+    (managed_dir / ".git").write_text(f"gitdir: {repo_wt_admin}\n")
+    (repo_wt_admin / "gitdir").write_text(str(managed_dir / ".git") + "\n")
+
+    project_list_path.write_text("ext\nkeep\nmanaged\n")
+
+    deleted_managed = []
+    real_delete = sync.Project.DeleteWorktree
+
+    def spy_delete(proj: sync.Project, **kw: Any) -> bool:
+        if proj.relpath == "managed":
+            assert proj.use_git_worktrees is True
+            deleted_managed.append(proj.relpath)
+            return True
+        assert proj.use_git_worktrees is False
+        return real_delete(proj, **kw)
+
+    with mock.patch.object(
+        cmd, "GetProjects", return_value=[keep]
+    ), mock.patch.object(
+        sync.Project, "DeleteWorktree", autospec=True, side_effect=spy_delete
+    ), pytest.raises(
+        sync.DeleteWorktreeError
+    ) as exc_info:
+        cmd.UpdateProjectList(opt, manifest)
+
+    assert "linked git worktree" in str(exc_info.value)
+    assert deleted_managed == ["managed"]
+    assert (ext_dir / "file.txt").read_text() == "keep me\n"
+    assert (ext_dir / ".git").is_file()
+    assert project_list_path.read_text() == "ext\nkeep\n"
+
+
 class UpdateCopyLinkfileListTest(unittest.TestCase):
     """Tests for Sync.UpdateCopyLinkfileList."""
 
@@ -4114,6 +4239,56 @@ class UpdateCopyLinkfileListTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(os.path.join(llms_dir, "rules")))
         self.assertTrue(os.path.exists(os.path.join(llms_dir, "my-notes.txt")))
         self.assertTrue(os.path.isdir(llms_dir))
+
+    def test_skips_copy_and_link_for_external_linked_worktree(self) -> None:
+        """External linked worktrees keep tracked dests without copying."""
+        topdir = Path(self.topdir)
+        repodir = Path(self.repodir)
+        top_copy = topdir / "top_copy.txt"
+        top_copy.write_text("main content\n")
+        top_link = topdir / "top_link.txt"
+        top_link.symlink_to("foo/shared.txt")
+
+        self._write_copylinkfile_json(
+            {"linkfile": ["top_link.txt"], "copyfile": ["top_copy.txt"]}
+        )
+
+        linked = mock.MagicMock()
+        linked.IsLinkedWorktree = True
+        linked.use_git_worktrees = False
+        linked.copyfiles = [mock.MagicMock(dest="top_copy.txt")]
+        linked.linkfiles = [mock.MagicMock(dest="top_link.txt")]
+
+        normal = mock.MagicMock()
+        normal.IsLinkedWorktree = False
+        normal.use_git_worktrees = False
+        normal.copyfiles = [mock.MagicMock(dest="bar_copy.txt")]
+        normal.linkfiles = []
+
+        repo_wt = mock.MagicMock()
+        repo_wt.IsLinkedWorktree = True
+        repo_wt.use_git_worktrees = True
+        repo_wt.worktree = str(topdir / "repo_wt")
+        repo_wt.gitdir = str(repodir / "worktrees" / "repo_wt.git")
+        repo_wt._GetWorktreeGitDir.return_value = None
+        repo_wt.copyfiles = []
+        repo_wt.linkfiles = []
+
+        with mock.patch.object(
+            self.cmd, "GetProjects", return_value=[linked, normal, repo_wt]
+        ):
+            self.cmd.UpdateCopyLinkfileList(self.manifest)
+
+        # External linked worktree's copyfile/linkfile dests are preserved in
+        # copy-link-files.json and on disk, without invoking _CopyAndLinkFiles.
+        linked._CopyAndLinkFiles.assert_not_called()
+        normal._CopyAndLinkFiles.assert_called_once_with()
+        repo_wt._CopyAndLinkFiles.assert_called_once_with()
+        self.assertEqual(top_copy.read_text(), "main content\n")
+        self.assertTrue(top_link.is_symlink())
+        recorded = json.loads((repodir / "copy-link-files.json").read_text())
+        self.assertEqual(recorded["copyfile"], ["top_copy.txt", "bar_copy.txt"])
+        self.assertEqual(recorded["linkfile"], ["top_link.txt"])
 
 
 class SyncToSuperprojectRevTests(unittest.TestCase):
