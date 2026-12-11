@@ -39,6 +39,25 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "3e741097_f7dc24aa",
+        "filename": "hooks.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 242,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:20:05Z",
+      "side": 1,
+      "message": "Done.",
+      "parentUuid": "68d51092_2d8a1619",
+      "isAi": true,
+      "revId": "c1ad73f2ff892bf07ad16874b9216560a8df9c56",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "d001d050_ca2759b7",
         "filename": "hooks.py",
         "patchSetId": 3
@@ -69,6 +88,25 @@
       "side": 1,
       "message": "unresolving",
       "parentUuid": "d001d050_ca2759b7",
+      "revId": "c1ad73f2ff892bf07ad16874b9216560a8df9c56",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "69d807ab_7a8b35a5",
+        "filename": "hooks.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 244,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:20:05Z",
+      "side": 1,
+      "message": "Done.",
+      "parentUuid": "509f4c0e_167006d1",
+      "isAi": true,
       "revId": "c1ad73f2ff892bf07ad16874b9216560a8df9c56",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     }
