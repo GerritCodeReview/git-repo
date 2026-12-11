@@ -6687,3 +6687,356 @@ class CloneDepthPartialCloneTagsTests(unittest.TestCase):
                 clone_filter_for_depth="blob:none",
             )
             self.assertTrue(mp_opt_in["tags"])
+
+
+class LinkedWorktreeTests(unittest.TestCase):
+    """Tests for linked git worktree detection and per-worktree state."""
+
+    def _run_git(self, cwd: str, *args: str) -> str:
+        """Run git in |cwd| with isolated user identity and return stdout."""
+        env = os.environ.copy()
+        env.update(
+            {
+                "GIT_AUTHOR_NAME": "Test User",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test User",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+            }
+        )
+        res = subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return res.stdout.strip()
+
+    def _make_linked_worktree_env(
+        self, root: str
+    ) -> Tuple[project.Project, str, str, str, str]:
+        """Create a main checkout and a divergent linked worktree project."""
+        main_dir = os.path.join(root, "main")
+        wt_dir = os.path.join(root, "wt")
+        os.makedirs(main_dir)
+        self._run_git(main_dir, "init", "-b", "main")
+        Path(main_dir, "shared.txt").write_text("base\n")
+        self._run_git(main_dir, "add", "shared.txt")
+        self._run_git(main_dir, "commit", "-m", "base commit")
+        base_sha = self._run_git(main_dir, "rev-parse", "HEAD")
+
+        # Put a remote tracking ref at the base commit for upload tests.
+        self._run_git(
+            main_dir, "update-ref", "refs/remotes/origin/main", base_sha
+        )
+
+        # Advance main checkout onto a separate branch.
+        self._run_git(main_dir, "checkout", "-b", "main-topic")
+        Path(main_dir, "main_only.txt").write_text("main\n")
+        self._run_git(main_dir, "add", "main_only.txt")
+        self._run_git(main_dir, "commit", "-m", "main topic commit")
+        main_sha = self._run_git(main_dir, "rev-parse", "HEAD")
+
+        # Create a linked worktree on a different branch and commit.
+        self._run_git(
+            main_dir, "worktree", "add", "-b", "wt-topic", wt_dir, base_sha
+        )
+        Path(wt_dir, "wt_only.txt").write_text("worktree\n")
+        self._run_git(wt_dir, "add", "wt_only.txt")
+        self._run_git(wt_dir, "commit", "-m", "worktree topic commit")
+        wt_sha = self._run_git(wt_dir, "rev-parse", "HEAD")
+
+        gitdir = os.path.join(main_dir, ".git")
+        manifest = mock.MagicMock()
+        manifest.IsMirror = False
+        manifest.is_multimanifest = False
+        manifest.topdir = root
+        manifest.globalConfig = git_config.GitConfig.ForUser()
+        manifest.manifestProject.use_local_gitdirs = False
+        manifest.manifestProject.reproject_cmd = None
+        manifest.manifestProject.config.GetBoolean.return_value = False
+
+        remote = mock.MagicMock()
+        remote.name = "origin"
+        remote.url = "http://example.com/repo"
+        remote.review = "http://review.example.com"
+        remote.ToLocal.side_effect = lambda rev: (
+            f"refs/remotes/origin/{rev}"
+            if not rev.startswith("refs/")
+            else rev.replace("refs/heads/", "refs/remotes/origin/", 1)
+        )
+
+        proj = project.Project(
+            manifest=manifest,
+            name="test-project",
+            remote=remote,
+            gitdir=gitdir,
+            objdir=gitdir,
+            worktree=wt_dir,
+            relpath="wt",
+            revisionExpr="refs/heads/main",
+            revisionId=None,
+            use_git_worktrees=False,
+        )
+        manifest.GetProjectsWithName.return_value = [proj]
+        return proj, main_dir, wt_dir, main_sha, wt_sha
+
+    def test_is_linked_worktree_detection(self) -> None:
+        """Verify IsLinkedWorktree distinguishes linked worktrees."""
+        with tempfile.TemporaryDirectory() as root:
+            proj, main_dir, wt_dir, _, wt_sha = self._make_linked_worktree_env(
+                root
+            )
+
+            # Real linked worktree points under <gitdir>/worktrees/<name>.
+            self.assertTrue(proj.IsLinkedWorktree)
+            self.assertTrue(proj._HeadInWorktreeAdminDir)
+
+            # Relative gitdir: path to the linked worktree admin dir also works.
+            wt_admin = proj._GetWorktreeGitDir()
+            self.assertIsNotNone(wt_admin)
+            assert wt_admin is not None
+            rel_wt = os.path.join(root, "wt_rel")
+            os.makedirs(rel_wt)
+            Path(rel_wt, ".git").write_text(
+                f"gitdir: {os.path.relpath(wt_admin, rel_wt)}\n"
+            )
+            rel_proj = _create_mock_project(
+                rel_wt,
+                gitdir=os.path.join(main_dir, ".git"),
+                objdir=os.path.join(main_dir, ".git"),
+            )
+            self.assertTrue(rel_proj.IsLinkedWorktree)
+            self.assertEqual(rel_proj.CurrentBranch, "wt-topic")
+            self.assertEqual(rel_proj.GetHeadRevisionId(), wt_sha)
+
+            # Symlinked .git pointing to a regular gitdir: pointer file is not
+            # treated as a linked worktree.
+            sym_file_wt = os.path.join(root, "sym_file_wt")
+            os.makedirs(sym_file_wt)
+            os.symlink(
+                os.path.join(wt_dir, ".git"), os.path.join(sym_file_wt, ".git")
+            )
+            sym_file_proj = _create_mock_project(
+                sym_file_wt,
+                gitdir=os.path.join(main_dir, ".git"),
+                objdir=os.path.join(main_dir, ".git"),
+            )
+            self.assertFalse(sym_file_proj.IsLinkedWorktree)
+
+            # Normal checkout with .git directory is not a linked worktree.
+            main_proj = _create_mock_project(
+                main_dir,
+                gitdir=os.path.join(main_dir, ".git"),
+                objdir=os.path.join(main_dir, ".git"),
+            )
+            self.assertFalse(main_proj.IsLinkedWorktree)
+            self.assertFalse(main_proj._HeadInWorktreeAdminDir)
+
+            # Symlinked .git pointing to gitdir (standard repo layout).
+            sym_wt = os.path.join(root, "sym_wt")
+            os.makedirs(sym_wt)
+            os.symlink(
+                os.path.join(main_dir, ".git"), os.path.join(sym_wt, ".git")
+            )
+            sym_proj = _create_mock_project(
+                sym_wt,
+                gitdir=os.path.join(main_dir, ".git"),
+                objdir=os.path.join(main_dir, ".git"),
+            )
+            self.assertFalse(sym_proj.IsLinkedWorktree)
+
+            # Submodule .git file pointing directly to self.gitdir (even via
+            # a symlinked path) is not a linked worktree.
+            sub_wt = os.path.join(root, "sub_wt")
+            os.makedirs(sub_wt)
+            root_link = os.path.join(root, "root_link")
+            os.symlink(main_dir, root_link)
+            Path(sub_wt, ".git").write_text(
+                f"gitdir: {os.path.join(root_link, '.git')}\n"
+            )
+            sub_proj = _create_mock_project(
+                sub_wt,
+                gitdir=os.path.join(main_dir, ".git"),
+                objdir=os.path.join(main_dir, ".git"),
+            )
+            self.assertFalse(sub_proj.IsLinkedWorktree)
+
+            # Submodule .git file pointing to a separate module gitdir without
+            # a commondir file (e.g. .gitmodules name != path) is NOT a linked
+            # worktree.
+            sub_mod_gitdir = os.path.join(
+                main_dir, ".git", "modules", "custom_name"
+            )
+            os.makedirs(sub_mod_gitdir)
+            sub_renamed_wt = os.path.join(root, "sub_renamed_wt")
+            os.makedirs(sub_renamed_wt)
+            Path(sub_renamed_wt, ".git").write_text(
+                f"gitdir: {os.path.relpath(sub_mod_gitdir, sub_renamed_wt)}\n"
+            )
+            sub_renamed_proj = _create_mock_project(
+                sub_renamed_wt,
+                gitdir=os.path.join(main_dir, ".git", "modules", "sub_path"),
+                objdir=os.path.join(main_dir, ".git", "modules", "sub_path"),
+            )
+            self.assertFalse(sub_renamed_proj.IsLinkedWorktree)
+
+            # Malformed or empty .git files return False safely.
+            for bad_content in (
+                b"not a gitdir\n",
+                b"gitdir:\n",
+                b"gitdir:   \n",
+                b"\xff\xfeinvalid\n",
+            ):
+                bad_wt = tempfile.mkdtemp(dir=root)
+                Path(bad_wt, ".git").write_bytes(bad_content)
+                bad_proj = _create_mock_project(
+                    bad_wt,
+                    gitdir=os.path.join(main_dir, ".git"),
+                    objdir=os.path.join(main_dir, ".git"),
+                )
+                self.assertFalse(bad_proj.IsLinkedWorktree)
+
+            # Mirror project without worktree returns False.
+            proj.worktree = None
+            self.assertFalse(proj.IsLinkedWorktree)
+
+    def test_linked_worktree_reads_worktree_head_when_bare_ref_loaded(
+        self,
+    ) -> None:
+        """Loaded bare_ref HEAD from main checkout is ignored in a worktree."""
+        with tempfile.TemporaryDirectory() as root:
+            proj, _, _, main_sha, wt_sha = self._make_linked_worktree_env(root)
+
+            # Force bare_ref to load the shared repo's refs (including main's
+            # HEAD pointing at main-topic).
+            _ = proj.bare_ref.all
+            self.assertTrue(proj.bare_ref.is_loaded)
+            self.assertEqual(proj.bare_ref.head, "refs/heads/main-topic")
+
+            self.assertEqual(proj._GetHead(), "refs/heads/wt-topic")
+            self.assertEqual(proj.CurrentBranch, "wt-topic")
+            self.assertEqual(proj.GetHeadRevisionId(), wt_sha)
+            self.assertNotEqual(wt_sha, main_sha)
+
+            branches = proj.GetBranches()
+            self.assertTrue(branches["wt-topic"].current)
+            self.assertFalse(branches["main-topic"].current)
+
+    def test_linked_worktree_detached_head_ignores_main_branch(self) -> None:
+        """Detached linked worktree reports None even if main has a branch."""
+        with tempfile.TemporaryDirectory() as root:
+            proj, _, wt_dir, _, wt_sha = self._make_linked_worktree_env(root)
+            self._run_git(wt_dir, "checkout", "--detach", "HEAD")
+
+            _ = proj.bare_ref.all
+            self.assertEqual(proj.bare_ref.head, "refs/heads/main-topic")
+
+            self.assertIsNone(proj.CurrentBranch)
+            self.assertEqual(proj.GetHeadRevisionId(), wt_sha)
+            branches = proj.GetBranches()
+            self.assertFalse(branches["wt-topic"].current)
+            self.assertFalse(branches["main-topic"].current)
+
+    def test_linked_worktree_status_diff_and_rebase_isolation(self) -> None:
+        """Status, diff, and rebase checks operate on the linked worktree."""
+        with tempfile.TemporaryDirectory() as root:
+            proj, main_dir, wt_dir, _, _ = self._make_linked_worktree_env(root)
+
+            # Dirty both checkouts with distinct changes.
+            Path(main_dir, "shared.txt").write_text("main-edit\n")
+            Path(main_dir, "main_untracked.txt").write_text("main\n")
+            Path(wt_dir, "shared.txt").write_text("wt-edit\n")
+            Path(wt_dir, "wt_untracked.txt").write_text("wt\n")
+
+            # Porcelain v2 status.
+            buf = io.StringIO()
+            state = proj.PrintWorkTreeStatus(output_redir=buf)
+            out = buf.getvalue()
+            self.assertEqual(state, "DIRTY")
+            self.assertIn("branch wt-topic", out)
+            self.assertIn("shared.txt", out)
+            self.assertIn("wt_untracked.txt", out)
+            self.assertNotIn("main-topic", out)
+            self.assertNotIn("main_untracked.txt", out)
+
+            # Legacy status fallback with bare_ref already loaded.
+            _ = proj.bare_ref.all
+            buf_legacy = io.StringIO()
+            with mock.patch.object(
+                proj, "_GetStatusSnapshot", return_value=None
+            ):
+                state_legacy = proj.PrintWorkTreeStatus(output_redir=buf_legacy)
+            out_legacy = buf_legacy.getvalue()
+            self.assertEqual(state_legacy, "DIRTY")
+            self.assertIn("branch wt-topic", out_legacy)
+            self.assertIn("wt_untracked.txt", out_legacy)
+            self.assertNotIn("main-topic", out_legacy)
+            self.assertNotIn("main_untracked.txt", out_legacy)
+
+            # Diff compares linked worktree against linked worktree HEAD.
+            diff_buf = io.StringIO()
+            self.assertTrue(proj.PrintWorkTreeDiff(output_redir=diff_buf))
+            diff_out = diff_buf.getvalue()
+            self.assertIn("+wt-edit", diff_out)
+            self.assertNotIn("+main-edit", diff_out)
+
+            # Rebase state lives in the worktree admin dir, not shared gitdir.
+            main_rebase = os.path.join(main_dir, ".git", "rebase-merge")
+            os.makedirs(main_rebase)
+            self.assertFalse(proj.IsRebaseInProgress())
+
+            wt_rebase = proj.work_git.GetDotgitPath("rebase-merge")
+            os.makedirs(wt_rebase)
+            self.assertTrue(proj.IsRebaseInProgress())
+
+    def test_linked_worktree_uploadable_branches_mark_worktree_branch_current(
+        self,
+    ) -> None:
+        """GetUploadableBranches marks the linked worktree branch current."""
+        with tempfile.TemporaryDirectory() as root:
+            proj, main_dir, _, _, _ = self._make_linked_worktree_env(root)
+            self._run_git(
+                main_dir, "config", "remote.origin.url", "http://example.com"
+            )
+            self._run_git(
+                main_dir,
+                "config",
+                "remote.origin.fetch",
+                "+refs/heads/*:refs/remotes/origin/*",
+            )
+            for branch in ("main-topic", "wt-topic"):
+                self._run_git(
+                    main_dir, "config", f"branch.{branch}.remote", "origin"
+                )
+                self._run_git(
+                    main_dir,
+                    "config",
+                    f"branch.{branch}.merge",
+                    "refs/heads/main",
+                )
+            proj.config.ClearCache()
+
+            all_ready = {rb.name: rb for rb in proj.GetUploadableBranches()}
+            self.assertIn("wt-topic", all_ready)
+            self.assertIn("main-topic", all_ready)
+            self.assertTrue(all_ready["wt-topic"].current)
+            self.assertFalse(all_ready["main-topic"].current)
+
+            wt_only = proj.GetUploadableBranches(selected_branch="wt-topic")
+            self.assertEqual([rb.name for rb in wt_only], ["wt-topic"])
+            self.assertTrue(wt_only[0].current)
+
+            main_only = proj.GetUploadableBranches(selected_branch="main-topic")
+            self.assertEqual([rb.name for rb in main_only], ["main-topic"])
+            self.assertFalse(main_only[0].current)
+
+    def test_should_stateless_prune_skips_linked_worktree(self) -> None:
+        """Stateless prune is disabled on linked worktrees."""
+        with tempfile.TemporaryDirectory() as root:
+            proj, _, _, _, _ = self._make_linked_worktree_env(root)
+            proj.revisionExpr = "0" * 40
+            self.assertFalse(proj._ShouldStatelessPrune())

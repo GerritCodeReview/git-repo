@@ -15,12 +15,17 @@
 """Unittests for the hooks.py module."""
 
 import io
+import os
 from pathlib import Path
+import subprocess
 import sys
+from unittest import mock
 
 import pytest
 
+import git_config
 import hooks
+import project
 
 
 @pytest.mark.parametrize(
@@ -201,3 +206,92 @@ def test_from_subcmd_without_fix_option() -> None:
 
     hook = hooks.RepoHook.FromSubcmd(FakeManifest(), FakeOpt(), "post-sync")
     assert hook._fix is False
+
+
+def test_pre_upload_hook_with_linked_worktree(tmp_path: Path) -> None:
+    """RepoHook reads hash and runs scripts from a linked worktree."""
+    env = os.environ.copy()
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": "Test User",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test User",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+        }
+    )
+
+    def run_git(cwd: Path, *args: str) -> str:
+        res = subprocess.run(
+            ["git", *args],
+            cwd=str(cwd),
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return res.stdout.strip()
+
+    main_hooks = tmp_path / "main-hooks"
+    main_hooks.mkdir()
+    run_git(main_hooks, "init", "-b", "main")
+    (main_hooks / "pre-upload.py").write_text(
+        "def main(project_list, worktree_list, **kwargs):\n"
+        "    raise AssertionError('should not run main checkout hook')\n"
+    )
+    run_git(main_hooks, "add", "pre-upload.py")
+    run_git(main_hooks, "commit", "-m", "main hook")
+    main_sha = run_git(main_hooks, "rev-parse", "HEAD")
+
+    wt_hooks = tmp_path / "wt-hooks"
+    run_git(main_hooks, "worktree", "add", "-b", "wt-hooks", str(wt_hooks))
+    marker = tmp_path / "recorded.txt"
+    (wt_hooks / "pre-upload.py").write_text(
+        "from pathlib import Path\n"
+        "def main(project_list, worktree_list, **kwargs):\n"
+        f"    Path({str(marker)!r}).write_text(','.join(worktree_list))\n"
+    )
+    run_git(wt_hooks, "add", "pre-upload.py")
+    run_git(wt_hooks, "commit", "-m", "wt hook")
+    wt_sha = run_git(wt_hooks, "rev-parse", "HEAD")
+    assert wt_sha != main_sha
+
+    manifest = mock.MagicMock()
+    manifest.IsMirror = False
+    manifest.is_multimanifest = False
+    manifest.topdir = str(tmp_path)
+    manifest.globalConfig = git_config.GitConfig.ForUser()
+    manifest.manifestProject.use_local_gitdirs = False
+    manifest.manifestProject.reproject_cmd = None
+    manifest.manifestProject.config.GetBoolean.return_value = False
+
+    remote = mock.MagicMock()
+    remote.name = "origin"
+    remote.url = "http://example.com/hooks"
+
+    hooks_proj = project.Project(
+        manifest=manifest,
+        name="hooks",
+        remote=remote,
+        gitdir=str(main_hooks / ".git"),
+        objdir=str(main_hooks / ".git"),
+        worktree=str(wt_hooks),
+        relpath="wt-hooks",
+        revisionExpr="refs/heads/main",
+        revisionId=None,
+    )
+    hooks_proj.enabled_repo_hooks = ["pre-upload"]
+
+    hook = hooks.RepoHook(
+        hook_type="pre-upload",
+        hooks_project=hooks_proj,
+        repo_topdir=str(tmp_path),
+        manifest_url="http://example.com/manifest",
+        allow_all_hooks=True,
+    )
+    assert hook._GetHash() == wt_sha
+
+    target_wt = str(tmp_path / "target-wt")
+    assert hook.Run(project_list=["proj"], worktree_list=[target_wt]) is True
+    assert marker.read_text() == target_wt

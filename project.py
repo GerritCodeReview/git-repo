@@ -874,6 +874,53 @@ class Project:
             self.objdir
         )
 
+    def _GetWorktreeGitDir(self) -> Optional[str]:
+        """Return the resolved gitdir from `<worktree>/.git`, if it is a file.
+
+        Returns None when the project has no worktree, `.git` is not a regular
+        `gitdir:` pointer file, or the pointer cannot be read or parsed.
+        """
+        if not self.worktree:
+            return None
+        dotgit = os.path.join(self.worktree, ".git")
+        if platform_utils.islink(dotgit) or not os.path.isfile(dotgit):
+            return None
+        try:
+            with open(dotgit, encoding="utf-8", errors="replace") as fp:
+                first_line = fp.readline()
+        except OSError:
+            return None
+        if not first_line.startswith("gitdir:"):
+            return None
+        raw_target = first_line.split(":", 1)[1].strip()
+        if not raw_target:
+            return None
+        return os.path.normpath(os.path.join(self.worktree, raw_target))
+
+    @property
+    def IsLinkedWorktree(self) -> bool:
+        """Whether the checkout is a linked `git worktree` of |gitdir|.
+
+        This is true whenever `<worktree>/.git` is a regular `gitdir:` file
+        pointing to a separate worktree admin directory containing `commondir`
+        (for example `<gitdir>/worktrees/<name>`).  HEAD, the index, and
+        in-progress operation state then live in that per-worktree admin dir
+        rather than in |gitdir|.
+        """
+        target = self._GetWorktreeGitDir()
+        if not target or not self.gitdir:
+            return False
+        if not os.path.isfile(os.path.join(target, "commondir")):
+            return False
+        return os.path.normcase(os.path.realpath(target)) != os.path.normcase(
+            os.path.realpath(self.gitdir)
+        )
+
+    @property
+    def _HeadInWorktreeAdminDir(self) -> bool:
+        """Whether HEAD must be read from the checkout, not |bare_ref|."""
+        return self.use_git_worktrees or self.IsLinkedWorktree
+
     @property
     def CurrentBranch(self):
         """Obtain the name of the currently checked out branch.
@@ -899,7 +946,7 @@ class Project:
         # Git worktrees keep the checkout's HEAD in the worktree admin dir,
         # while bare_ref reads the shared repository.  Its HEAD is not the
         # checked-out worktree's HEAD and must not be reused here.
-        if not self.use_git_worktrees and self.bare_ref.is_loaded:
+        if not self._HeadInWorktreeAdminDir and self.bare_ref.is_loaded:
             head = self.bare_ref.head
             if head:
                 return head
@@ -1824,7 +1871,11 @@ class Project:
             return False
 
         # Skip if sharing objects with other projects.
-        shares_objdir = self.UseAlternates or self.use_git_worktrees
+        shares_objdir = (
+            self.UseAlternates
+            or self.use_git_worktrees
+            or self.IsLinkedWorktree
+        )
         if not shares_objdir:
             for p in self.manifest.GetProjectsWithName(self.name):
                 if p != self and p.objdir == self.objdir:
@@ -2185,7 +2236,7 @@ class Project:
         Returns None if worktree is not checked out or HEAD cannot be resolved.
         """
         if self.work_git:
-            if not self.use_git_worktrees and self.bare_ref.is_loaded:
+            if not self._HeadInWorktreeAdminDir and self.bare_ref.is_loaded:
                 head = self.bare_ref.get(git_refs.HEAD)
                 if head:
                     return head

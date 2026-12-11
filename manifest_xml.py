@@ -47,6 +47,42 @@ SUBMANIFEST_GROUP_PREFIX = "submanifest:"
 # Add all projects from local manifest into a group.
 LOCAL_MANIFEST_GROUP_PREFIX = "local:"
 
+
+def _ResolveLocalGitDir(worktree: str, dotgit: str) -> str:
+    """Resolve a linked worktree's `.git` file to its common gitdir.
+
+    When `repo.uselocalgitdirs` is enabled, a normal checkout stores its gitdir
+    directly at `<worktree>/.git`.  If `<worktree>` is instead a linked
+    `git worktree`, `<worktree>/.git` is a regular `gitdir:` file whose admin
+    directory contains a `commondir` pointer to the shared repository.
+    """
+    if platform_utils.islink(dotgit) or not os.path.isfile(dotgit):
+        return dotgit
+    try:
+        with open(dotgit, encoding="utf-8", errors="replace") as fp:
+            first_line = fp.readline()
+    except OSError:
+        return dotgit
+    if not first_line.startswith("gitdir:"):
+        return dotgit
+    raw_target = first_line.split(":", 1)[1].strip()
+    if not raw_target:
+        return dotgit
+    target = os.path.normpath(os.path.join(worktree, raw_target))
+    commondir_path = os.path.join(target, "commondir")
+    try:
+        with open(commondir_path, encoding="utf-8", errors="replace") as fp:
+            common_raw = fp.readline().strip()
+    except OSError:
+        return dotgit
+    if not common_raw:
+        return dotgit
+    common = os.path.normpath(os.path.join(target, common_raw))
+    if platform_utils.isdir(common):
+        return common
+    return dotgit
+
+
 # ContactInfo has the self-registered bug url, supplied by the manifest authors.
 ContactInfo = collections.namedtuple("ContactInfo", "bugurl")
 
@@ -2130,7 +2166,9 @@ https://gerrit.googlesource.com/git-repo/+/HEAD/docs/manifest-format.md
                 namepath = f"{name}.git"
             worktree = os.path.join(self.topdir, path).replace("\\", "/")
             if self.UseLocalGitDirs:
-                gitdir = os.path.join(worktree, ".git")
+                gitdir = _ResolveLocalGitDir(
+                    worktree, os.path.join(worktree, ".git")
+                )
                 objdir = gitdir
             else:
                 gitdir = os.path.join(self.subdir, "projects", "%s.git" % path)
