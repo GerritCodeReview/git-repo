@@ -22,6 +22,31 @@
       },
       "revId": "46eda82386805335ba7173fc946c64afdef5876c",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "41ba004b_08f71e99",
+        "filename": "docs/agent-sessions.md",
+        "patchSetId": 3
+      },
+      "lineNbr": 23,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:19:42Z",
+      "side": 1,
+      "message": "Done. The docs and the comment in the launcher now say that ANTIGRAVITY_AGENT is temporary and goes away once Antigravity sets AI_AGENT. The commit message says so too.",
+      "parentUuid": "60b7e6d2_a3cc0f86",
+      "range": {
+        "startLine": 19,
+        "startChar": 0,
+        "endLine": 23,
+        "endChar": 63
+      },
+      "isAi": true,
+      "revId": "46eda82386805335ba7173fc946c64afdef5876c",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     }
   ]
 }
