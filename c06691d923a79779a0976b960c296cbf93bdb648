@@ -39,6 +39,24 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "4680c950_0ca9de30",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:39:41Z",
+      "side": 1,
+      "message": "resolving",
+      "parentUuid": "7665753e_07bd01d0",
+      "revId": "c06691d923a79779a0976b960c296cbf93bdb648",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "5dcb025b_11da9599",
         "filename": "tests/test_git_command.py",
         "patchSetId": 3
