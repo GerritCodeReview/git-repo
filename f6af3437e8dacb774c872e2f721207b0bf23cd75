@@ -19,6 +19,52 @@
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     },
     {
+      "unresolved": true,
+      "key": {
+        "uuid": "45ba43e2_26085566",
+        "filename": "subcmds/upload.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 534,
+      "author": {
+        "id": 1088583
+      },
+      "writtenOn": "2026-12-11T20:26:44Z",
+      "side": 1,
+      "message": "these write to stdout",
+      "range": {
+        "startLine": 533,
+        "startChar": 0,
+        "endLine": 534,
+        "endChar": 35
+      },
+      "revId": "f6af3437e8dacb774c872e2f721207b0bf23cd75",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "722136a0_9afdd89d",
+        "filename": "subcmds/upload.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 548,
+      "author": {
+        "id": 1088583
+      },
+      "writtenOn": "2026-12-11T20:26:44Z",
+      "side": 1,
+      "message": "`repo upload --yes --current-branch` without paths logs `Unable to upload branch \"None\"` for every detached HEAD project, flooding stderr. let\u0027s drop \"unless it is all of them\" or note --current-branch needs project paths",
+      "range": {
+        "startLine": 545,
+        "startChar": 0,
+        "endLine": 548,
+        "endChar": 51
+      },
+      "revId": "f6af3437e8dacb774c872e2f721207b0bf23cd75",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
       "unresolved": false,
       "key": {
         "uuid": "a62ab99b_68c71725",
