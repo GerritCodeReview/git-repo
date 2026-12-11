@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "5dcb025b_11da9599",
+        "filename": "tests/test_git_command.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 713,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-11T13:20:20Z",
+      "side": 1,
+      "message": "Nit: Pass `env\u003dgit_command._get_basic_env()` here so `git init` does not target an inherited `GIT_DIR` if the tests run from a git hook.",
+      "isAi": true,
+      "revId": "c06691d923a79779a0976b960c296cbf93bdb648",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
