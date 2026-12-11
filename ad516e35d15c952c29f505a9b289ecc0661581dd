@@ -38,6 +38,24 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "02fec35a_37acd81c",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3251945
+      },
+      "writtenOn": "2026-12-11T22:47:42Z",
+      "side": 1,
+      "message": "I presume its akin to the fact that for some of the in-tree utils, we have special stuff in vendorsetup, special configs in /google/tools, etc. which latch in, so the AOSP and other OSS source code is clean of some Google specifics.\n\nAnd, repo is a generically open source project outside of android.\n\nBut, ik we already have RBE specifics, depotools, etc. so hard to say...",
+      "parentUuid": "9f3bc145_4685a4b2",
+      "revId": "ad516e35d15c952c29f505a9b289ecc0661581dd",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "9abe6c80_6801cdf0",
         "filename": "main.py",
         "patchSetId": 2

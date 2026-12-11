@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "f1bc5791_6a00a5b6",
+        "filename": "main.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 101,
+      "author": {
+        "id": 3251945
+      },
+      "writtenOn": "2026-12-11T22:47:42Z",
+      "side": 1,
+      "message": "nit: its technically not an alternative, since you repo sync within an abfs ws still",
+      "revId": "55cd6a48bc827bf2c410ce54ea04bf202a1c1d79",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
