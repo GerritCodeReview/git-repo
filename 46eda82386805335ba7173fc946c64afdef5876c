@@ -1,0 +1,27 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "60b7e6d2_a3cc0f86",
+        "filename": "docs/agent-sessions.md",
+        "patchSetId": 3
+      },
+      "lineNbr": 23,
+      "author": {
+        "id": 1088583
+      },
+      "writtenOn": "2026-12-11T20:17:10Z",
+      "side": 1,
+      "message": "document that `ANTIGRAVITY_AGENT` is a temporary and will be removed after Antigravity sets `AI_AGENT`",
+      "range": {
+        "startLine": 19,
+        "startChar": 0,
+        "endLine": 23,
+        "endChar": 63
+      },
+      "revId": "46eda82386805335ba7173fc946c64afdef5876c",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
