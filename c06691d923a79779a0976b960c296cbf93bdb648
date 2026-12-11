@@ -53,6 +53,25 @@
       "isAi": true,
       "revId": "c06691d923a79779a0976b960c296cbf93bdb648",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "765948df_039479cd",
+        "filename": "tests/test_git_command.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 713,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:20:36Z",
+      "side": 1,
+      "message": "That test was removed along with the logging code.",
+      "parentUuid": "5dcb025b_11da9599",
+      "isAi": true,
+      "revId": "c06691d923a79779a0976b960c296cbf93bdb648",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     }
   ]
 }
