@@ -1,0 +1,40 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "8819f851_fefa1fc0",
+        "filename": "hooks.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 242,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-11T12:46:07Z",
+      "side": 1,
+      "message": "Nit: If a previously approved hook changed (`old_val is not None`), `changed_prompt` gets dropped before the `--verify` hint. Saying it changed helps distinguish updates from first-time approval, especially when the manifest URL stayed the same.",
+      "isAi": true,
+      "revId": "c1ad73f2ff892bf07ad16874b9216560a8df9c56",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d001d050_ca2759b7",
+        "filename": "hooks.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 244,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-11T12:46:07Z",
+      "side": 1,
+      "message": "Nit: `repo upload` rejects `--fix` with `--no-verify` as mutually exclusive. When `self._fix` is set, only suggest `--verify` (or mention dropping `--fix`).",
+      "isAi": true,
+      "revId": "c1ad73f2ff892bf07ad16874b9216560a8df9c56",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
