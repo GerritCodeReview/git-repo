@@ -19,6 +19,25 @@
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "2dcfa984_e65a90c5",
+        "filename": "subcmds/upload.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 454,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:20:13Z",
+      "side": 1,
+      "message": "Done.",
+      "parentUuid": "245a99f5_49974953",
+      "isAi": true,
+      "revId": "f6af3437e8dacb774c872e2f721207b0bf23cd75",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "45ba43e2_26085566",
@@ -38,6 +57,31 @@
         "endLine": 534,
         "endChar": 35
       },
+      "revId": "f6af3437e8dacb774c872e2f721207b0bf23cd75",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "f080401f_5cbf4fa6",
+        "filename": "subcmds/upload.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 534,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:20:13Z",
+      "side": 1,
+      "message": "Done. The list of branches now goes to stderr, together with the stop message.",
+      "parentUuid": "45ba43e2_26085566",
+      "range": {
+        "startLine": 533,
+        "startChar": 0,
+        "endLine": 534,
+        "endChar": 35
+      },
+      "isAi": true,
       "revId": "f6af3437e8dacb774c872e2f721207b0bf23cd75",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     },
@@ -67,6 +111,31 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "3bd57cdc_97acb577",
+        "filename": "subcmds/upload.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 548,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:20:13Z",
+      "side": 1,
+      "message": "Done. Dropped that part from the hint and from the docs; both now say to name the projects.",
+      "parentUuid": "722136a0_9afdd89d",
+      "range": {
+        "startLine": 545,
+        "startChar": 0,
+        "endLine": 548,
+        "endChar": 51
+      },
+      "isAi": true,
+      "revId": "f6af3437e8dacb774c872e2f721207b0bf23cd75",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "a62ab99b_68c71725",
         "filename": "tests/e2e/test_terminal.py",
         "patchSetId": 3
@@ -78,6 +147,25 @@
       "writtenOn": "2026-12-11T12:53:12Z",
       "side": 1,
       "message": "Nit: Passing `y\\nno\\n` in agent mode lets a fall-through at the first prompt still pass at the second. Asserting the `(y/N)?` prompt matches `not agent and not autoupload` catches that.",
+      "isAi": true,
+      "revId": "f6af3437e8dacb774c872e2f721207b0bf23cd75",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "4cfb6358_2f913f5b",
+        "filename": "tests/e2e/test_terminal.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 588,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:20:13Z",
+      "side": 1,
+      "message": "Done.",
+      "parentUuid": "a62ab99b_68c71725",
       "isAi": true,
       "revId": "f6af3437e8dacb774c872e2f721207b0bf23cd75",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
