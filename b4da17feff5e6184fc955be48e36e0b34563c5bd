@@ -35,6 +35,25 @@
       "parentUuid": "b15c410b_f466f210",
       "revId": "b4da17feff5e6184fc955be48e36e0b34563c5bd",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "b381bdd6_3f5c0293",
+        "filename": "docs/agent-sessions.md",
+        "patchSetId": 3
+      },
+      "lineNbr": 55,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:19:50Z",
+      "side": 1,
+      "message": "Done.",
+      "parentUuid": "f26fd91d_16c93f25",
+      "isAi": true,
+      "revId": "b4da17feff5e6184fc955be48e36e0b34563c5bd",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     }
   ]
 }
