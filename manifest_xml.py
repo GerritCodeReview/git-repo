@@ -32,6 +32,8 @@ from project import ManifestProject
 from project import Project
 from project import RemoteSpec
 from project import RepoProject
+from project import ResolveDotGitPointer
+from project import ResolveWorktreeCommonDir
 import wrapper
 
 
@@ -46,6 +48,21 @@ SUBMANIFEST_GROUP_PREFIX = "submanifest:"
 
 # Add all projects from local manifest into a group.
 LOCAL_MANIFEST_GROUP_PREFIX = "local:"
+
+
+def _ResolveLocalGitDir(dotgit: str) -> str:
+    """Resolve a linked worktree's `.git` file to its common gitdir.
+
+    When `repo.uselocalgitdirs` is enabled, a normal checkout stores its gitdir
+    directly at `<worktree>/.git`.  If `<worktree>` is instead a linked
+    `git worktree`, `<worktree>/.git` is a regular `gitdir:` file whose admin
+    directory contains a `commondir` pointer to the shared repository.
+    """
+    target = ResolveDotGitPointer(dotgit)
+    if not target:
+        return dotgit
+    return ResolveWorktreeCommonDir(target) or dotgit
+
 
 # ContactInfo has the self-registered bug url, supplied by the manifest authors.
 ContactInfo = collections.namedtuple("ContactInfo", "bugurl")
@@ -2130,7 +2147,7 @@ https://gerrit.googlesource.com/git-repo/+/HEAD/docs/manifest-format.md
                 namepath = f"{name}.git"
             worktree = os.path.join(self.topdir, path).replace("\\", "/")
             if self.UseLocalGitDirs:
-                gitdir = os.path.join(worktree, ".git")
+                gitdir = _ResolveLocalGitDir(os.path.join(worktree, ".git"))
                 objdir = gitdir
             else:
                 gitdir = os.path.join(self.subdir, "projects", "%s.git" % path)

@@ -1056,6 +1056,57 @@ class TestProjectElement:
             os.path.join(str(repo_client.topdir), "bar", ".git")
         )
 
+    def test_get_project_paths_local_gitdirs_linked_worktree(
+        self, repo_client: RepoClient, tmp_path: Path
+    ) -> None:
+        """UseLocalGitDirs resolves linked worktree .git files to commondir."""
+        manifest = repo_client.get_xml_manifest(
+            '<?xml version="1.0" encoding="UTF-8"?><manifest></manifest>'
+        )
+        manifest.manifestProject.config.SetBoolean("repo.uselocalgitdirs", True)
+
+        main_git = tmp_path / "main_repo" / ".git"
+        wt_admin = main_git / "worktrees" / "bar"
+        wt_admin.mkdir(parents=True)
+        (wt_admin / "commondir").write_text("../..\n")
+
+        wt_dir = Path(repo_client.topdir) / "bar"
+        wt_dir.mkdir(parents=True)
+        (wt_dir / ".git").write_text(f"gitdir: {wt_admin}\n")
+
+        _, _, gitdir, objdir, use_git_worktrees = manifest.GetProjectPaths(
+            "foo", "bar", "origin"
+        )
+        assert not use_git_worktrees
+        assert os.path.realpath(gitdir) == os.path.realpath(str(main_git))
+        assert os.path.realpath(objdir) == os.path.realpath(str(main_git))
+
+        # Relative gitdir: pointer also resolves to the common gitdir.
+        wt_rel = Path(repo_client.topdir) / "bar_rel"
+        wt_rel.mkdir(parents=True)
+        rel_target = os.path.relpath(str(wt_admin), str(wt_rel))
+        (wt_rel / ".git").write_text(f"gitdir: {rel_target}\n")
+        _, _, rel_gitdir, rel_objdir, rel_use_wt = manifest.GetProjectPaths(
+            "foo", "bar_rel", "origin"
+        )
+        assert not rel_use_wt
+        assert os.path.realpath(rel_gitdir) == os.path.realpath(str(main_git))
+        assert os.path.realpath(rel_objdir) == os.path.realpath(str(main_git))
+
+        # A .git pointer file without a commondir (e.g. submodule) falls back.
+        sub_dir = Path(repo_client.topdir) / "sub"
+        sub_dir.mkdir(parents=True)
+        (sub_dir / ".git").write_text(f"gitdir: {main_git}\n")
+        _, _, sub_gitdir, sub_objdir, _ = manifest.GetProjectPaths(
+            "foo", "sub", "origin"
+        )
+        assert os.path.normpath(sub_gitdir) == os.path.normpath(
+            str(sub_dir / ".git")
+        )
+        assert os.path.normpath(sub_objdir) == os.path.normpath(
+            str(sub_dir / ".git")
+        )
+
     def test_bad_path_name_checks(self, repo_client: RepoClient) -> None:
         """Check handling of bad path & name attributes."""
 
