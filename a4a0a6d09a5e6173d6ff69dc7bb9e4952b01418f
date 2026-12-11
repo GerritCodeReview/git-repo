@@ -1,0 +1,58 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "09e5bdfe_d4181160",
+        "filename": "subcmds/init.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 367,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-11T12:07:52Z",
+      "side": 1,
+      "message": "Nit: Switching an existing mirror via `--standalone-manifest` still sees the old `IsMirror` here, so `--config-name` skips this guard. Fine to leave if that case is too rare.",
+      "isAi": true,
+      "revId": "a4a0a6d09a5e6173d6ff69dc7bb9e4952b01418f",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "24fda913_50a3f06a",
+        "filename": "subcmds/init.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 369,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-11T12:07:52Z",
+      "side": 1,
+      "message": "Nit: On an existing checkout, \"nothing was initialized\" reads slightly off. Using \"nothing was changed\" when the checkout already exists would be clearer.",
+      "isAi": true,
+      "revId": "a4a0a6d09a5e6173d6ff69dc7bb9e4952b01418f",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c5dd870c_01469daa",
+        "filename": "subcmds/init.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 443,
+      "author": {
+        "id": 1095178
+      },
+      "writtenOn": "2026-12-11T12:07:52Z",
+      "side": 1,
+      "message": "Nit: Should `repo init -q` skip this note to match the other `opt.quiet` checks here? If printing it is intentional because humans still get prompted, a brief comment would help.",
+      "isAi": true,
+      "revId": "a4a0a6d09a5e6173d6ff69dc7bb9e4952b01418f",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
