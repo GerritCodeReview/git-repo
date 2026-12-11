@@ -67,6 +67,7 @@ import manifest_xml
 import platform_utils
 import progress
 from project import DeleteWorktreeError
+from project import IsExternalLinkedWorktree
 from project import Project
 from project import RemoteSpec
 from project import SyncBuffer
@@ -2950,6 +2951,7 @@ later is required to fix a server side protocol bug.
             all_manifests=not opt.this_manifest_only,
         )
         self._CheckReprojectCmdNesting(opt, args, manifest, all_projects)
+        self._CheckLinkedWorktrees(opt, all_projects)
 
         # Log the repo projects by existing and new.
         existing = [x for x in all_projects if x.Exists]
@@ -3050,6 +3052,27 @@ later is required to fix a server side protocol bug.
             + "\n".join(
                 f" - {p.RelPath(local=opt.this_manifest_only)}" for p in nested
             )
+        )
+        logger.error(e)
+        raise e
+
+    def _CheckLinkedWorktrees(
+        self,
+        opt: optparse.Values,
+        all_projects: List[Project],
+    ) -> None:
+        """Fail when syncing projects checked out as linked git worktrees."""
+        linked = [p for p in all_projects if IsExternalLinkedWorktree(p)]
+        if not linked:
+            return
+        paths = "\n".join(
+            f" - {p.RelPath(local=opt.this_manifest_only)}" for p in linked
+        )
+        e = error.SyncError(
+            "error: repo sync does not support linked git worktrees; found:\n"
+            f"{paths}\n"
+            "Sync from the main checkout instead, then rebase your linked "
+            "worktree onto the updated branch (or remove the worktree first)."
         )
         logger.error(e)
         raise e

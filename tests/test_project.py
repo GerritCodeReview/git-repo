@@ -7040,3 +7040,79 @@ class LinkedWorktreeTests(unittest.TestCase):
             proj, _, _, _, _ = self._make_linked_worktree_env(root)
             proj.revisionExpr = "0" * 40
             self.assertFalse(proj._ShouldStatelessPrune())
+
+    def test_is_external_linked_worktree(self) -> None:
+        """IsExternalLinkedWorktree excludes repo --worktree and mocks."""
+        with tempfile.TemporaryDirectory() as root:
+            proj, main_dir, _, _, _ = self._make_linked_worktree_env(root)
+            self.assertTrue(project.IsExternalLinkedWorktree(proj))
+
+            proj.use_git_worktrees = True
+            self.assertFalse(project.IsExternalLinkedWorktree(proj))
+
+            main_proj = _create_mock_project(
+                main_dir,
+                gitdir=os.path.join(main_dir, ".git"),
+                objdir=os.path.join(main_dir, ".git"),
+            )
+            self.assertFalse(project.IsExternalLinkedWorktree(main_proj))
+            self.assertFalse(project.IsExternalLinkedWorktree(mock.MagicMock()))
+
+    def test_sync_local_half_fails_on_linked_worktree(self) -> None:
+        """Sync_LocalHalf refuses to mutate an external linked worktree."""
+        with tempfile.TemporaryDirectory() as root:
+            proj, _, wt_dir, _, wt_sha = self._make_linked_worktree_env(root)
+            dotgit = os.path.join(wt_dir, ".git")
+            dotgit_before = Path(dotgit).read_text()
+            syncbuf = mock.MagicMock()
+
+            proj.Sync_LocalHalf(syncbuf)
+
+            syncbuf.fail.assert_called_once()
+            _, err = syncbuf.fail.call_args[0]
+            self.assertIsInstance(err, project.LocalSyncFail)
+            self.assertIn("linked git worktree", str(err))
+            self.assertIn("main checkout", str(err))
+            # Worktree .git file and HEAD must remain untouched.
+            self.assertTrue(os.path.isfile(dotgit))
+            self.assertFalse(os.path.islink(dotgit))
+            self.assertEqual(Path(dotgit).read_text(), dotgit_before)
+            self.assertEqual(proj.GetHeadRevisionId(), wt_sha)
+
+    def test_abandon_branch_fails_on_linked_worktree(self) -> None:
+        """AbandonBranch refuses to delete branches in a linked worktree."""
+        with tempfile.TemporaryDirectory() as root:
+            proj, _, _, _, wt_sha = self._make_linked_worktree_env(root)
+
+            with self.assertRaises(error.GitError) as cm:
+                proj.AbandonBranch("wt-topic")
+            self.assertIn("linked git worktree", str(cm.exception))
+            self.assertIn("main checkout", str(cm.exception))
+            self.assertEqual(proj.CurrentBranch, "wt-topic")
+            self.assertEqual(proj.GetHeadRevisionId(), wt_sha)
+            self.assertIn("wt-topic", proj.GetBranches())
+
+    def test_prune_heads_fails_on_linked_worktree(self) -> None:
+        """PruneHeads refuses to prune or detach HEAD in a linked worktree."""
+        with tempfile.TemporaryDirectory() as root:
+            proj, main_dir, _, main_sha, wt_sha = (
+                self._make_linked_worktree_env(root)
+            )
+            base_sha = self._run_git(main_dir, "rev-parse", "main")
+            self._run_git(main_dir, "branch", "merged-topic", base_sha)
+
+            with self.assertRaises(error.GitError) as cm:
+                proj.PruneHeads()
+            self.assertIn("linked git worktree", str(cm.exception))
+            self.assertIn("main checkout", str(cm.exception))
+            # Merged branch and both checkouts' HEADs remain intact.
+            self.assertIn("merged-topic", proj.GetBranches())
+            self.assertEqual(proj.CurrentBranch, "wt-topic")
+            self.assertEqual(proj.GetHeadRevisionId(), wt_sha)
+            self.assertEqual(
+                self._run_git(main_dir, "symbolic-ref", "HEAD"),
+                "refs/heads/main-topic",
+            )
+            self.assertEqual(
+                self._run_git(main_dir, "rev-parse", "HEAD"), main_sha
+            )

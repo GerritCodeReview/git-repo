@@ -2165,6 +2165,28 @@ class SyncCommand(unittest.TestCase):
         phased, interleaved = self._ExecuteUntilSync([])
         self.assertTrue(phased.called or interleaved.called)
 
+    def test_sync_rejects_linked_worktree(self) -> None:
+        """Ensure repo sync fails cleanly on external linked git worktrees."""
+        p_linked = FakeProject("wt_proj")
+        p_linked.IsLinkedWorktree = True
+        p_linked.use_git_worktrees = False
+        self.cmd.GetProjects.return_value = [p_linked]
+        with self.assertRaises(error.SyncError) as e:
+            self._ExecuteUntilSync([])
+        self.assertIn("wt_proj", str(e.exception))
+        self.assertIn("linked git worktrees", str(e.exception))
+        self.assertIn("main checkout", str(e.exception))
+
+    def test_sync_allows_repo_managed_worktree(self) -> None:
+        """Ensure repo sync still supports repo init --worktree checkouts."""
+        p_wt = FakeProject("repo_wt")
+        p_wt.IsLinkedWorktree = True
+        p_wt.use_git_worktrees = True
+        p_wt.Exists = False
+        self.cmd.GetProjects.return_value = [p_wt]
+        phased, interleaved = self._ExecuteUntilSync([])
+        self.assertTrue(phased.called or interleaved.called)
+
     def test_implicit_smart_sync_fallback(self) -> None:
         """Ensure implicit smart sync silently falls back to ToT."""
         self.manifest.default.sync_smartsync = True

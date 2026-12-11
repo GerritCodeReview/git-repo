@@ -206,6 +206,18 @@ def _SameTrackedUpstream(
     return norm_merge == norm_rev
 
 
+def IsExternalLinkedWorktree(project: Any) -> bool:
+    """Return whether |project| is an external linked git worktree.
+
+    Returns True only when `<worktree>/.git` is a `gitdir:` file pointing to a
+    separate worktree admin directory and the project is not managed by repo's
+    own `--worktree` mode (`use_git_worktrees`).
+    """
+    return getattr(project, "IsLinkedWorktree", False) is True and not getattr(
+        project, "use_git_worktrees", False
+    )
+
+
 def sq(r):
     return "'" + r.replace("'", "'''") + "'"
 
@@ -2369,6 +2381,18 @@ class Project:
             )
             return
 
+        if IsExternalLinkedWorktree(self):
+            fail(
+                LocalSyncFail(
+                    f"Cannot sync linked git worktree "
+                    f"{self.RelPath(local=False)}: sync from the main checkout "
+                    "instead and rebase this worktree (or remove the worktree "
+                    "first).",
+                    project=self.name,
+                )
+            )
+            return
+
         self._InitWorkTree(force_sync=force_sync, submodules=submodules)
         # TODO(https://git-scm.com/docs/git-worktree#_bugs): Re-evaluate if
         # submodules can be init when using worktrees once its support is
@@ -3008,6 +3032,14 @@ class Project:
             True if the abandon succeeded; Raises GitCommandError if it didn't;
             None if the branch didn't exist.
         """
+        if IsExternalLinkedWorktree(self):
+            raise error.GitError(
+                f"cannot abandon branch in linked git worktree "
+                f"{self.RelPath(local=False)}: remove the worktree first or "
+                "delete the branch from the main checkout",
+                project=self.name,
+            )
+
         rev = git_refs.R_HEADS + name
         all_refs = self.bare_ref.all
         if rev not in all_refs:
@@ -3036,6 +3068,14 @@ class Project:
 
     def PruneHeads(self):
         """Prune any topic branches already merged into upstream."""
+        if IsExternalLinkedWorktree(self):
+            raise error.GitError(
+                f"cannot prune branches in linked git worktree "
+                f"{self.RelPath(local=False)}: remove the worktree first or "
+                "run `repo prune` from the main checkout",
+                project=self.name,
+            )
+
         kill = []
         left = self._allrefs
         cb = self.CurrentBranch
