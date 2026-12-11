@@ -207,6 +207,49 @@ def _SameTrackedUpstream(
     return norm_merge == norm_rev
 
 
+def ResolveDotGitPointer(dotgit: str) -> Optional[str]:
+    """Return the normalized gitdir path from a regular `.git` pointer file.
+
+    Returns None when |dotgit| is a symlink, not a regular file, unreadable,
+    or does not start with a non-empty `gitdir:` directive.
+    """
+    if platform_utils.islink(dotgit) or not os.path.isfile(dotgit):
+        return None
+    try:
+        with open(dotgit, encoding="utf-8", errors="replace") as fp:
+            first_line = fp.readline()
+    except OSError:
+        return None
+    if not first_line.startswith("gitdir:"):
+        return None
+    raw_target = first_line.split(":", 1)[1].strip()
+    if not raw_target:
+        return None
+    return os.path.normpath(os.path.join(os.path.dirname(dotgit), raw_target))
+
+
+def ResolveWorktreeCommonDir(worktree_gitdir: str) -> Optional[str]:
+    """Return the normalized common gitdir for a linked worktree admin dir.
+
+    Returns None when |worktree_gitdir| has no readable, non-empty `commondir`
+    file pointing to an existing directory.
+    """
+    commondir_path = os.path.join(worktree_gitdir, "commondir")
+    if not os.path.isfile(commondir_path):
+        return None
+    try:
+        with open(commondir_path, encoding="utf-8", errors="replace") as fp:
+            common_raw = fp.readline().strip()
+    except OSError:
+        return None
+    if not common_raw:
+        return None
+    common = os.path.normpath(os.path.join(worktree_gitdir, common_raw))
+    if platform_utils.isdir(common):
+        return common
+    return None
+
+
 def sq(r):
     return "'" + r.replace("'", "'''") + "'"
 
@@ -875,6 +918,40 @@ class Project:
             self.objdir
         )
 
+    def _GetWorktreeGitDir(self) -> Optional[str]:
+        """Return the resolved gitdir from `<worktree>/.git`, if it is a file.
+
+        Returns None when the project has no worktree, `.git` is not a regular
+        `gitdir:` pointer file, or the pointer cannot be read or parsed.
+        """
+        if not self.worktree:
+            return None
+        return ResolveDotGitPointer(os.path.join(self.worktree, ".git"))
+
+    @property
+    def IsLinkedWorktree(self) -> bool:
+        """Whether the checkout is a linked `git worktree` of |gitdir|.
+
+        This is true whenever `<worktree>/.git` is a regular `gitdir:` file
+        pointing to a separate worktree admin directory containing `commondir`
+        (for example `<gitdir>/worktrees/<name>`).  HEAD, the index, and
+        in-progress operation state then live in that per-worktree admin dir
+        rather than in |gitdir|.
+        """
+        target = self._GetWorktreeGitDir()
+        if not target or not self.gitdir:
+            return False
+        if not os.path.isfile(os.path.join(target, "commondir")):
+            return False
+        return os.path.normcase(os.path.realpath(target)) != os.path.normcase(
+            os.path.realpath(self.gitdir)
+        )
+
+    @property
+    def _HeadInWorktreeAdminDir(self) -> bool:
+        """Whether HEAD must be read from the checkout, not |bare_ref|."""
+        return self.use_git_worktrees or self.IsLinkedWorktree
+
     @property
     def CurrentBranch(self):
         """Obtain the name of the currently checked out branch.
@@ -900,7 +977,7 @@ class Project:
         # Git worktrees keep the checkout's HEAD in the worktree admin dir,
         # while bare_ref reads the shared repository.  Its HEAD is not the
         # checked-out worktree's HEAD and must not be reused here.
-        if not self.use_git_worktrees and self.bare_ref.is_loaded:
+        if self.bare_ref.is_loaded and not self._HeadInWorktreeAdminDir:
             head = self.bare_ref.head
             if head:
                 return head
@@ -1804,6 +1881,22 @@ class Project:
         if self._CheckForImmutableRevision(use_superproject=use_superproject):
             return False
 
+        # Skip if sharing objects with other projects (avoid network ls-remote
+        # when pruning is already disallowed).
+        shares_objdir = (
+            self.UseAlternates
+            or self.use_git_worktrees
+            or self.IsLinkedWorktree
+        )
+        if not shares_objdir:
+            for p in self.manifest.GetProjectsWithName(self.name):
+                if p != self and p.objdir == self.objdir:
+                    shares_objdir = True
+                    break
+
+        if shares_objdir:
+            return False
+
         # Query the target hash from remote to see if we are up-to-date.
         target_hash = None
         if git_config.IsId(self.revisionExpr):
@@ -1822,17 +1915,6 @@ class Project:
             local_head = None
 
         if target_hash == local_head:
-            return False
-
-        # Skip if sharing objects with other projects.
-        shares_objdir = self.UseAlternates or self.use_git_worktrees
-        if not shares_objdir:
-            for p in self.manifest.GetProjectsWithName(self.name):
-                if p != self and p.objdir == self.objdir:
-                    shares_objdir = True
-                    break
-
-        if shares_objdir:
             return False
 
         # Skip if HEAD contains any unpushed local commits.
@@ -2186,7 +2268,7 @@ class Project:
         Returns None if worktree is not checked out or HEAD cannot be resolved.
         """
         if self.work_git:
-            if not self.use_git_worktrees and self.bare_ref.is_loaded:
+            if self.bare_ref.is_loaded and not self._HeadInWorktreeAdminDir:
                 head = self.bare_ref.get(git_refs.HEAD)
                 if head:
                     return head
@@ -2933,7 +3015,14 @@ class Project:
             except KeyError:
                 head = None
 
-        if head == revid:
+        if (
+            head == revid
+            and not self._HeadInWorktreeAdminDir
+            and not (
+                self.gitdir
+                and os.path.isdir(os.path.join(self.gitdir, "worktrees"))
+            )
+        ):
             # Same revision; just update HEAD to point to the new
             # target branch, but otherwise take no other action.
             self.work_git.SetHead(git_refs.R_HEADS + name)
