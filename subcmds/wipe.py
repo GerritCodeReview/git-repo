@@ -20,6 +20,8 @@ import command
 import error
 import platform_utils
 from project import DeleteWorktreeError
+from project import HasExternalLinkedWorktrees
+from project import IsExternalLinkedWorktree
 
 
 class Error(error.RepoExitError):
@@ -80,6 +82,30 @@ Examples:
         # Get all projects to handle shared object directories.
         all_projects = self.GetProjects(None, all_manifests=True, groups="all")
         projects_to_wipe = self.GetProjects(args, all_manifests=True)
+        linked = [p for p in projects_to_wipe if IsExternalLinkedWorktree(p)]
+        if linked:
+            paths = "\n".join(f" - {p.RelPath(local=False)}" for p in linked)
+            raise Error(
+                "error: repo wipe does not support linked git worktrees; "
+                f"found:\n{paths}\n"
+                "Remove the linked worktree first "
+                "(`git worktree remove <path>`), then run `repo wipe` from "
+                "the main checkout."
+            )
+        with_linked = [
+            p for p in projects_to_wipe if HasExternalLinkedWorktrees(p)
+        ]
+        if with_linked:
+            paths = "\n".join(
+                f" - {p.RelPath(local=False)}" for p in with_linked
+            )
+            raise Error(
+                "error: cannot wipe projects with active linked git worktrees; "
+                f"found:\n{paths}\n"
+                "Remove the linked worktree(s) first "
+                "(`git worktree remove <path>` or `git worktree prune`), then "
+                "re-run `repo wipe`."
+            )
         relpaths_to_wipe = {p.relpath for p in projects_to_wipe}
 
         # Build a map from objdir to the relpaths of projects that use it.
