@@ -54,6 +54,24 @@
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     },
     {
+      "unresolved": true,
+      "key": {
+        "uuid": "41a91697_fc0b673d",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1088583
+      },
+      "writtenOn": "2026-12-11T23:51:15Z",
+      "side": 1,
+      "message": "+1 to Mike\u0027s point, ABFS support in repo was deliberately built around generic hooks (fetchcmd/reprojectcmd/uselocalgitdirs) to keep repo vendor-neutral. also AFAIK not all googlers using repo work on projects that support ABFS yet\n\nWDYT about putting this notice in something like http://shortn/_kNQr1TgLQo? that\u0027d scope it to the right users and also let you update the banner as necessary w/o waiting on repo releases",
+      "parentUuid": "02fec35a_37acd81c",
+      "revId": "ad516e35d15c952c29f505a9b289ecc0661581dd",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
       "unresolved": false,
       "key": {
         "uuid": "9abe6c80_6801cdf0",
