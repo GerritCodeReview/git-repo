@@ -17,6 +17,25 @@
       "isAi": true,
       "revId": "55fc729558e8e093447a8a9326ecd6a44be7c205",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "533bb470_5973e057",
+        "filename": "tests/test_wrapper.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 416,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-11T22:20:28Z",
+      "side": 1,
+      "message": "Done.",
+      "parentUuid": "2f1800d4_544317e3",
+      "isAi": true,
+      "revId": "55fc729558e8e093447a8a9326ecd6a44be7c205",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     }
   ]
 }
