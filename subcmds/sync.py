@@ -67,6 +67,8 @@ import manifest_xml
 import platform_utils
 import progress
 from project import DeleteWorktreeError
+from project import IsExternalLinkedWorktree
+from project import IsRepoManagedWorktree
 from project import Project
 from project import RemoteSpec
 from project import ResolveDotGitPointer
@@ -2057,14 +2059,24 @@ later is required to fix a server side protocol bug.
                     # If the path has already been deleted, we don't need to do
                     # it.
                     if os.path.exists(gitdir):
+                        worktree = os.path.join(manifest.topdir, path)
+                        repodir = (
+                            manifest.repodir
+                            if isinstance(
+                                getattr(manifest, "repodir", None), str
+                            )
+                            else manifest.subdir
+                        )
                         project = Project(
                             manifest=manifest,
                             name=path,
                             remote=RemoteSpec("origin"),
                             gitdir=gitdir,
                             objdir=gitdir,
-                            use_git_worktrees=os.path.isfile(gitdir),
-                            worktree=os.path.join(manifest.topdir, path),
+                            use_git_worktrees=IsRepoManagedWorktree(
+                                worktree, repodir
+                            ),
+                            worktree=worktree,
                             relpath=path,
                             revisionExpr="HEAD",
                             revisionId=None,
@@ -2815,6 +2827,8 @@ later is required to fix a server side protocol bug.
         if opt.manifest_name:
             manifest.Override(opt.manifest_name)
 
+        self._CheckLinkedWorktreesBeforeUpdate(opt, args, manifest)
+
         manifest_name = opt.manifest_name
         smart_sync_manifest_path = self.GetSmartSyncOverridePath(manifest)
 
@@ -2950,6 +2964,7 @@ later is required to fix a server side protocol bug.
             all_manifests=not opt.this_manifest_only,
         )
         self._CheckReprojectCmdNesting(opt, args, manifest, all_projects)
+        self._CheckLinkedWorktrees(opt, all_projects)
 
         # Log the repo projects by existing and new.
         existing = [x for x in all_projects if x.Exists]
@@ -3050,6 +3065,70 @@ later is required to fix a server side protocol bug.
             + "\n".join(
                 f" - {p.RelPath(local=opt.this_manifest_only)}" for p in nested
             )
+        )
+        logger.error(e)
+        raise e
+
+    def _CheckLinkedWorktreesBeforeUpdate(
+        self,
+        opt: optparse.Values,
+        args: List[str],
+        manifest: manifest_xml.XmlManifest,
+    ) -> None:
+        """Reject linked worktrees before mutating manifest state."""
+        if not args:
+            try:
+                projects = self.GetProjects(
+                    args,
+                    groups=opt.groups,
+                    missing_ok=True,
+                    submodules_ok=opt.recurse_submodules,
+                    manifest=manifest,
+                    all_manifests=not opt.this_manifest_only,
+                )
+            except error.ManifestParseError:
+                return
+            self._CheckLinkedWorktrees(opt, projects)
+            return
+
+        projects = []
+        for arg in args:
+            try:
+                projects.extend(
+                    self.GetProjects(
+                        [arg],
+                        groups=opt.groups,
+                        missing_ok=True,
+                        submodules_ok=opt.recurse_submodules,
+                        manifest=manifest,
+                        all_manifests=not opt.this_manifest_only,
+                    )
+                )
+            except (
+                error.ManifestParseError,
+                error.NoSuchProjectError,
+                error.InvalidProjectGroupsError,
+            ):
+                continue
+        self._CheckLinkedWorktrees(opt, projects)
+
+    def _CheckLinkedWorktrees(
+        self,
+        opt: optparse.Values,
+        all_projects: List[Project],
+    ) -> None:
+        """Fail when syncing projects checked out as linked git worktrees."""
+        linked = [p for p in all_projects if IsExternalLinkedWorktree(p)]
+        if not linked:
+            return
+        paths = "\n".join(
+            f" - {p.RelPath(local=opt.this_manifest_only)}" for p in linked
+        )
+        e = error.SyncError(
+            "error: repo sync does not support linked git worktrees; found:\n"
+            f"{paths}\n"
+            "Sync from the main checkout instead, then rebase your linked "
+            "worktree onto the updated branch (or remove the worktree first)."
         )
         logger.error(e)
         raise e

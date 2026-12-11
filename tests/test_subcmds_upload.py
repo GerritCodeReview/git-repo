@@ -740,3 +740,41 @@ def test_MultipleBranches_no_editor_in_agent_session(
 
     mock_edit.assert_not_called()
     mock_upload.assert_called_once_with(opt, [branch1, branch2], _STUB_PEOPLE)
+
+
+@pytest.mark.parametrize(
+    "argv, expect_hint",
+    [
+        ([], True),
+        (["--br=main-topic"], True),
+        (["--br=wt-topic"], False),
+        (["--cbr"], False),
+    ],
+)
+def test_execute_logs_linked_worktree_hint_when_nothing_ready(
+    cmd: upload.Upload,
+    argv: List[str],
+    expect_hint: bool,
+) -> None:
+    """Execute explains branch scoping when linked worktrees have no match."""
+    proj = mock.MagicMock()
+    proj.IsLinkedWorktree = True
+    proj.use_git_worktrees = False
+    proj.CurrentBranch = "wt-topic"
+    proj.GetUploadableBranches.return_value = []
+    proj.GetUploadableBranch.return_value = None
+    proj.RelPath.return_value = "foo"
+    proj.manifest.branch = "main"
+
+    opt, args = cmd.OptionParser.parse_args(argv)
+    opt.jobs = 1
+    opt.this_manifest_only = False
+
+    with mock.patch.object(
+        cmd, "GetProjects", return_value=[proj]
+    ), mock.patch.object(upload.logger, "error") as mock_log:
+        assert cmd.Execute(opt, args) == 1
+
+    messages = [str(call.args[0]) for call in mock_log.call_args_list]
+    has_hint = any("linked git worktrees only upload" in m for m in messages)
+    assert has_hint is expect_hint
