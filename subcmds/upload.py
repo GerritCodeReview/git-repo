@@ -26,6 +26,7 @@ import git_refs
 import git_superproject
 import hooks
 import interaction
+from project import IsExternalLinkedWorktree
 from project import ReviewableBranch
 import repo_logging
 from subcmds import sync
@@ -870,6 +871,19 @@ Gerrit Code Review:  https://www.gerritcodereview.com/
                     'repo: error: no branches named "%s" ready for upload',
                     opt.branch,
                 )
+            if not opt.current_branch:
+                linked = [
+                    p
+                    for p in projects
+                    if IsExternalLinkedWorktree(p)
+                    and (opt.branch is None or opt.branch != p.CurrentBranch)
+                ]
+                if linked:
+                    logger.error(
+                        "hint: linked git worktrees only upload their "
+                        "currently checked-out branch; run `repo upload` from "
+                        "the main checkout to upload other branches."
+                    )
             return 1
 
         manifests = {

@@ -16,6 +16,16 @@ import itertools
 
 import color
 import command
+import error
+import project
+import repo_logging
+
+
+logger = repo_logging.RepoLogger(__file__)
+
+
+class PruneError(error.RepoExitError):
+    """Exit error when prune command fails."""
 
 
 class Prune(command.PagedCommand):
@@ -36,6 +46,20 @@ class Prune(command.PagedCommand):
         projects = self.GetProjects(
             args, all_manifests=not opt.this_manifest_only
         )
+        linked = [p for p in projects if project.IsExternalLinkedWorktree(p)]
+        if linked:
+            paths = "\n".join(
+                f" - {p.RelPath(local=opt.this_manifest_only)}" for p in linked
+            )
+            msg = (
+                "error: repo prune does not support linked git worktrees; "
+                f"found:\n{paths}\n"
+                "Remove the linked worktree first "
+                "(`git worktree remove <path>`) or run `repo prune` from the "
+                "main checkout."
+            )
+            logger.error(msg)
+            raise PruneError(msg)
 
         # NB: Should be able to refactor this module to display summary as
         # results come back from children.
@@ -64,15 +88,15 @@ class Prune(command.PagedCommand):
         out.project("Pending Branches")
         out.nl()
 
-        project = None
+        current_project = None
 
         for branch in all_branches:
-            if project != branch.project:
-                project = branch.project
+            if current_project != branch.project:
+                current_project = branch.project
                 out.nl()
                 out.project(
                     "project %s/"
-                    % project.RelPath(local=opt.this_manifest_only)
+                    % current_project.RelPath(local=opt.this_manifest_only)
                 )
                 out.nl()
 

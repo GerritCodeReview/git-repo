@@ -13,7 +13,9 @@
 # limitations under the License.
 
 import os
+from pathlib import Path
 import shutil
+from typing import List
 from unittest import mock
 
 import pytest
@@ -258,6 +260,57 @@ def test_wipe_with_uncommitted_changes_with_force_uncommitted(tmp_path):
     """Test wiping uncommitted changes with --force-uncommitted."""
     p1 = _create_mock_project(str(tmp_path), "project/one", has_changes=True)
     _run_wipe([p1], ["project/one"], options=["--force-uncommitted"])
+
+    assert not os.path.exists(p1.worktree)
+    assert not os.path.exists(p1.gitdir)
+    assert not os.path.exists(p1.objdir)
+
+
+@pytest.mark.parametrize("options", [[], ["--force"]])
+def test_wipe_rejects_linked_worktree(
+    tmp_path: Path, options: List[str]
+) -> None:
+    """repo wipe refuses external linked worktrees even with --force."""
+    linked = _create_mock_project(str(tmp_path), "project/linked")
+    normal = _create_mock_project(str(tmp_path), "project/normal")
+
+    with mock.patch.object(
+        type(linked),
+        "IsLinkedWorktree",
+        new_callable=mock.PropertyMock,
+        return_value=True,
+    ):
+        with pytest.raises(wipe.Error) as exc_info:
+            _run_wipe(
+                [linked, normal],
+                ["project/linked", "project/normal"],
+                options=options,
+            )
+
+    msg = str(exc_info.value)
+    assert "linked git worktrees" in msg
+    assert "project/linked" in msg
+    assert "project/normal" not in msg
+    assert "main checkout" in msg
+    linked.DeleteWorktree.assert_not_called()
+    normal.DeleteWorktree.assert_not_called()
+    assert os.path.exists(linked.worktree)
+    assert os.path.exists(linked.gitdir)
+    assert os.path.exists(linked.objdir)
+    assert os.path.exists(normal.worktree)
+
+
+def test_wipe_allows_repo_managed_worktree(tmp_path: Path) -> None:
+    """repo wipe still works for repo --worktree projects."""
+    p1 = _create_mock_project(str(tmp_path), "project/wt")
+    p1.use_git_worktrees = True
+    with mock.patch.object(
+        type(p1),
+        "IsLinkedWorktree",
+        new_callable=mock.PropertyMock,
+        return_value=True,
+    ):
+        _run_wipe([p1], ["project/wt"])
 
     assert not os.path.exists(p1.worktree)
     assert not os.path.exists(p1.gitdir)
