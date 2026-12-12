@@ -72,6 +72,24 @@
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     },
     {
+      "unresolved": true,
+      "key": {
+        "uuid": "920552ea_261d4bdf",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1080410
+      },
+      "writtenOn": "2026-12-12T03:54:24Z",
+      "side": 1,
+      "message": "Gavin: so you are thinking of something like vendor/google/build/vendorsetup.sh detect if the Googler/agents are using a traditional repo tree and prompt them to switch over to use abfs instead?",
+      "parentUuid": "41a91697_fc0b673d",
+      "revId": "ad516e35d15c952c29f505a9b289ecc0661581dd",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
       "unresolved": false,
       "key": {
         "uuid": "9abe6c80_6801cdf0",
