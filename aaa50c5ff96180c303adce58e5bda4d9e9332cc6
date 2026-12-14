@@ -1,0 +1,27 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "6fc0e122_78345e46",
+        "filename": "tests/e2e/test_linked_worktrees.py",
+        "patchSetId": 4
+      },
+      "lineNbr": 314,
+      "author": {
+        "id": 4950251
+      },
+      "writtenOn": "2026-12-14T21:01:39Z",
+      "side": 1,
+      "message": "Please fix this WARNING reported by CL Review Agent: [Gerrit Review Agent] `hook_record` is already written on line 285 during the pr...\n\n[Gerrit Review Agent] `hook_record` is already written on line 285 during the preceding failing upload (lines 303–309) before `FAIL_PRE_UPLOAD` exits, so lines 314–319 will read that stale file and still pass even if `repo upload --cbr -n` skips running the pre-upload hook. Call `hook_record.unlink()` before line 313 (as done at line 322).\n\n[🔗](http://go/tj/cns/gg-d/home/groupagent-grev-review/review_trajectories/2026-12-14/cl663445_dfff157a-9d70-4408-9751-edf55ea0a963.pb?v\u003drefs%2Fheads%2Fmain)",
+      "range": {
+        "startLine": 313,
+        "startChar": 0,
+        "endLine": 314,
+        "endChar": 0
+      },
+      "revId": "aaa50c5ff96180c303adce58e5bda4d9e9332cc6",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
