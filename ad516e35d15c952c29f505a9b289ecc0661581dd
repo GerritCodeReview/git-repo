@@ -90,6 +90,24 @@
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     },
     {
+      "unresolved": true,
+      "key": {
+        "uuid": "f9bd1eed_051f8476",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1007145
+      },
+      "writtenOn": "2026-12-14T05:36:51Z",
+      "side": 1,
+      "message": "repo is not for Googlers, it\u0027s not for Android, and it\u0027s def not for AG/git_main.  afaik, ABFS is not available for all manifests/branches internally, so it\u0027ll be displayed for people where it def does not work.\n\nthis is also hardcoding logic into the perm release record of repo.  who knows about ABFS status long term.  not as big of a deal as changes can be reverted in repo, but not nothing.\n\nthe manifest format already has a `\u003cnotice\u003e` element so you could put it directly in AG/git_main and it\u0027d be shown to users of that.  although with automerger, i\u0027m not sure where it\u0027d show up, and whether all those downstream are usable with ABFS.  although that\u0027s still a smaller blast radius than this CL.\n\npretty sure Gavin\u0027s point is that it\u0027d show up when people try building things with a corresponding source checkout.  the same automerger/downstream question as my `\u003cnotice\u003e` suggestion applies.\n\npost-sync hooks could have accomplished this by putting the message in the internal project specific to that manifest, but the team decided to backoff from enabling that internally.\n\nbacking up, what you want to do isn\u0027t really unique to us.  which is why `\u003cnotice\u003e` was invented in the first place.  if you think that\u0027s too spammy, or you want something more dynamic, or something more directed, perhaps consider generalizing it.  what if `\u003cnotice\u003e` had a `url\u003d` attribute ?  repo could construct a `GET` request on that and pass along the current manifest details, and the server could decide what to display.  for Googlers, that could also be used in conjunction with the existing GoB semaphore services to display outage info locally.\n\ni\u0027ll note that we already have a manifest server that is serving dynamic snapshot manifests to people via smartsync which we\u0027ve been pushing hard to make default.  that server could also dynamically insert `\u003cnotice\u003e` elements based on builder details that it readily has access to via Android\u0027s Build API ...\n\nor go with Gavin\u0027s suggestion as a one-off.",
+      "parentUuid": "920552ea_261d4bdf",
+      "revId": "ad516e35d15c952c29f505a9b289ecc0661581dd",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
       "unresolved": false,
       "key": {
         "uuid": "9abe6c80_6801cdf0",
