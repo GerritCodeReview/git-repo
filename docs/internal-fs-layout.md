@@ -26,6 +26,12 @@ For example, if you want to change the manifest branch, you can simply run
 *   `config`: Per-repo client checkout settings using [git-config] file format.
 *   `.repo_config.json`: JSON cache of the `config` file for repo to
     read/process quickly.
+*   `contrib/<tool>/`: Reserved for external companion tools that need to store
+    per-client state inside `.repo/` (so removing the client cleans it up and
+    build tools that ignore `.repo/` skip it).  Each tool must namespace its
+    files under its own subdirectory to avoid collisions.  Repo leaves
+    `contrib/` untouched and does not manage, validate, or clean up its
+    contents.
 
 ### repo/ state
 
