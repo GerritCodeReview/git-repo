@@ -22,6 +22,31 @@
       },
       "revId": "aaa50c5ff96180c303adce58e5bda4d9e9332cc6",
       "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "94d5990f_296f5706",
+        "filename": "tests/e2e/test_linked_worktrees.py",
+        "patchSetId": 4
+      },
+      "lineNbr": 314,
+      "author": {
+        "id": 1088583
+      },
+      "writtenOn": "2026-12-15T00:00:35Z",
+      "side": 1,
+      "message": "Done, added `hook_record.unlink()` before the dry-run upload in PS 5.",
+      "parentUuid": "6fc0e122_78345e46",
+      "range": {
+        "startLine": 313,
+        "startChar": 0,
+        "endLine": 314,
+        "endChar": 0
+      },
+      "isAi": true,
+      "revId": "aaa50c5ff96180c303adce58e5bda4d9e9332cc6",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
     }
   ]
 }
