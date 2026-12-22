@@ -58,7 +58,7 @@
   # git-2.17.0 is in Ubuntu Bionic.
   # git-2.20.1 is in Debian Buster.
   "git": {
-    "hard": [1, 9, 1],
-    "soft": [2, 7, 4]
+    "hard": [2, 7, 4],
+    "soft": [2, 11, 0]
   }
 }
