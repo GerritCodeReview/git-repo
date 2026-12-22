@@ -1,0 +1,55 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "a8ccc3ef_331cfc76",
+        "filename": "docs/release-process.md",
+        "patchSetId": 7
+      },
+      "lineNbr": 145,
+      "author": {
+        "id": 1007145
+      },
+      "writtenOn": "2026-12-22T13:38:11Z",
+      "side": 1,
+      "message": "i don\u0027t think we need to document the exact key type here",
+      "revId": "fc3a1a6abd184699c117a5c4cad40a67448a72b9",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "9316b606_32bd0776",
+        "filename": "requirements.json",
+        "patchSetId": 7
+      },
+      "lineNbr": 54,
+      "author": {
+        "id": 1007145
+      },
+      "writtenOn": "2026-12-22T13:38:11Z",
+      "side": 1,
+      "message": "i guess Trusty is still supported, but i\u0027m good with dropping it",
+      "revId": "fc3a1a6abd184699c117a5c4cad40a67448a72b9",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "bb4fb1be_98f2844e",
+        "filename": "requirements.json",
+        "patchSetId": 7
+      },
+      "lineNbr": 62,
+      "author": {
+        "id": 1007145
+      },
+      "writtenOn": "2026-12-22T13:38:11Z",
+      "side": 1,
+      "message": "let\u0027s increase this to 2.11.0 since Xenial is out of \"security support\" and in \"legacy support\" mode",
+      "revId": "fc3a1a6abd184699c117a5c4cad40a67448a72b9",
+      "serverId": "173816e5-2b9a-37c3-8a2e-48639d4f1153"
+    }
+  ]
+}
