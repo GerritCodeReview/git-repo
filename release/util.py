@@ -29,9 +29,14 @@ TOPDIR = THIS_FILE.parent.parent
 HOMEDIR = Path("~").expanduser()
 
 
+# The standalone launcher defines the key it accepts for release tags.
+sys.path.insert(0, str(TOPDIR))
+import wrapper
+
+
 # These are the release keys we sign with.
 KEYID_DSA = "8BB9AD793E8E6153AF0F9A4416530D5E920F5C65"
-KEYID_RSA = "A34A13BE8E76BFF46A0C022DA2E75A824AAB9624"
+KEYID_RSA = wrapper.Wrapper().TAG_SIGNING_KEY_FINGERPRINT
 KEYID_ECC = "E1F9040D7A3F6DAFAC897CD3D3B95DA243E48A39"
 
 

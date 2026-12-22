@@ -26,6 +26,7 @@ import pytest
 import utils_for_test
 
 import main
+import release.util
 import wrapper
 
 
@@ -636,38 +637,85 @@ class TestSetupGnuPG:
 class TestVerifyRev:
     """Check verify_rev behavior."""
 
-    def test_verify_passes(self, repo_wrapper: wrapper.Wrapper) -> None:
-        """Check when we have a valid signed tag."""
-        desc_result = subprocess.CompletedProcess([], 0, "v1.0\n", "")
-        gpg_result = subprocess.CompletedProcess([], 0, "", "")
-        with mock.patch.object(
-            repo_wrapper, "run_git", side_effect=(desc_result, gpg_result)
-        ):
-            ret = repo_wrapper.verify_rev(
-                "/", "refs/heads/stable", "1234", True
-            )
-            assert ret == "v1.0^0"
+    RSA = release.util.KEYID_RSA
+    DSA = release.util.KEYID_DSA
+    ED25519 = release.util.KEYID_ECC
+    RSA_STATUS = (
+        f"[GNUPG:] VALIDSIG {RSA} 2026-12-15 1797358005 0 4 0 1 8 00 {DSA}\n"
+    )
+    DSA_STATUS = (
+        f"[GNUPG:] VALIDSIG {DSA} 2026-12-15 1797358005 0 4 0 17 2 00 {DSA}\n"
+    )
 
-    def test_unsigned_commit(self, repo_wrapper: wrapper.Wrapper) -> None:
-        """Check we fall back to signed tag when we have an unsigned commit."""
-        desc_result = subprocess.CompletedProcess([], 0, "v1.0-10-g1234\n", "")
-        gpg_result = subprocess.CompletedProcess([], 0, "", "")
+    @pytest.mark.parametrize("description", ("v1.0", "v1.0-10-g1234"))
+    def test_verify_passes(
+        self, repo_wrapper: wrapper.Wrapper, description: str
+    ) -> None:
+        """Accept the RSA subkey for both exact and fallback tags."""
+        status = (
+            "[GNUPG:] NEWSIG\n"
+            f"{self.RSA_STATUS}"
+            "[GNUPG:] TRUST_UNDEFINED 0 pgp\n"
+        )
         with mock.patch.object(
-            repo_wrapper, "run_git", side_effect=(desc_result, gpg_result)
-        ):
-            ret = repo_wrapper.verify_rev(
+            repo_wrapper,
+            "run_git",
+            side_effect=(
+                subprocess.CompletedProcess([], 0, f"{description}\n", ""),
+                subprocess.CompletedProcess([], 0, "", status),
+            ),
+        ) as run_git:
+            rev = repo_wrapper.verify_rev(
                 "/", "refs/heads/stable", "1234", True
             )
-            assert ret == "v1.0^0"
+        assert run_git.call_args[0] == ("verify-tag", "--raw", "refs/tags/v1.0")
+        assert rev == "refs/tags/v1.0^0"
+
+    @pytest.mark.parametrize(
+        "status",
+        (
+            "",
+            f"[GNUPG:] GOODSIG {RSA[-16:]} Repo Maintainer\n",
+            DSA_STATUS,
+            f"[GNUPG:] VALIDSIG {ED25519} 2026-12-15 1797358005 0 4 0 22 8 00 "
+            f"{DSA}\n",
+            f"[GNUPG:] VALIDSIG {ED25519} 2026-12-15 1797358005 0 4 0 22 8 00 "
+            f"{RSA}\n",
+            RSA_STATUS + DSA_STATUS,
+        ),
+        ids=(
+            "missing",
+            "short-id",
+            "dsa",
+            "ed25519",
+            "rsa-as-primary",
+            "mixed",
+        ),
+    )
+    def test_wrong_signer(
+        self, repo_wrapper: wrapper.Wrapper, status: str
+    ) -> None:
+        """Git success alone does not identify the required signing subkey."""
+        with mock.patch.object(
+            repo_wrapper,
+            "run_git",
+            side_effect=(
+                subprocess.CompletedProcess([], 0, "v1.0\n", ""),
+                subprocess.CompletedProcess([], 0, "", status),
+            ),
+        ):
+            with pytest.raises(repo_wrapper.CloneFailure):
+                repo_wrapper.verify_rev("/", "refs/heads/stable", "1234", True)
 
     def test_verify_fails(self, repo_wrapper: wrapper.Wrapper) -> None:
-        """Check we fall back to signed tag when we have an unsigned commit."""
+        """Propagate Git's verification failure for a fallback tag."""
         desc_result = subprocess.CompletedProcess([], 0, "v1.0-10-g1234\n", "")
-        gpg_result = RuntimeError
         with mock.patch.object(
-            repo_wrapper, "run_git", side_effect=(desc_result, gpg_result)
+            repo_wrapper,
+            "run_git",
+            side_effect=(desc_result, repo_wrapper.CloneFailure),
         ):
-            with pytest.raises(RuntimeError):
+            with pytest.raises(repo_wrapper.CloneFailure):
                 repo_wrapper.verify_rev("/", "refs/heads/stable", "1234", True)
 
 
