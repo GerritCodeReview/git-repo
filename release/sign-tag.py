@@ -33,10 +33,6 @@ import util
 assert sys.version_info >= (3, 9), "Release framework requires Python 3.9+"
 
 
-# We currently sign with the old DSA key as it's been around the longest.
-# We should transition to RSA by Jun 2020, and ECC by Jun 2021.
-KEYID = util.KEYID_DSA
-
 # Regular expression to validate tag names.
 RE_VALID_TAG = r"^v([0-9]+[.])+[0-9]+$"
 
@@ -156,7 +152,7 @@ def main(argv):
         print(f"Using custom key to sign: {opts.key}")
     else:
         print("Using official Repo release key to sign")
-        opts.key = KEYID
+        opts.key = util.KEYID_RSA
         util.import_release_key(opts)
 
     sign(opts)
