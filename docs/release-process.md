@@ -58,19 +58,17 @@ the user automatically).
 
 When `VERSION` changes, the release pipeline publishes the new launcher to the
 `git-repo-downloads` Google Cloud Storage bucket.
-To publish it by hand, run `./release/sign-launcher.py`, which signs the
-launcher and prints the commands to upload it.
+To publish it by hand, run `./release/sign-launcher.py`.  By default, it
+creates one detached signature using the same RSA-4096 subkey as release tags.
+It verifies the signature and prints the commands to upload the launcher.
 
 ## Key management
 
-Every release has a git tag that is signed with a key that repo recognizes.
-Those keys are hardcoded inside of the repo launcher itself -- look for the
-`KEYRING_VERSION` and `MAINTAINER_KEYS` settings.
-
-Adding new keys to the repo launcher will allow tags to be recognized by new
-keys, but only people using that updated version will be able to.
-Since the majority of users will be using an official launcher version, their
-version will simply ignore any new signed tags.
+The launcher imports `MAINTAINER_KEYS` into repo's GnuPG keyring.  Starting
+with launcher 3.0, repo accepts only release tags signed by the RSA-4096
+subkey identified by `TAG_SIGNING_KEY_FINGERPRINT`.  A valid signature from
+another key in the keyring, including the DSA primary key, is not sufficient.
+This also applies when installing an older release or rolling back `stable`.
 
 If you want to add new keys, it's best to register them long ahead of time,
 and then wait for that updated launcher to make its way out to everyone.
@@ -81,7 +79,9 @@ prepared for people asking questions.
 
 The process of actually adding a new key is quite simple.
 
-1.  Add the public half of the key to `MAINTAINER_KEYS`.
+1.  Add the public half of the key to `MAINTAINER_KEYS` and update the tag
+    verification policy to accept the new signing fingerprint alongside the
+    current one during the transition.
 2.  Increment `KEYRING_VERSION` so repo knows it needs to update.
 3.  Wait a long time after that version is in a release (~months) before trying
     to create a new release using those new keys.
@@ -99,8 +99,8 @@ control how repo finds updates:
 Whenever `repo sync` is run, repo will, once every 24 hours, see if an update
 is available.
 It fetches the latest repo-rev from the repo-url.
-Then it verifies that the latest commit in the branch has a valid signed tag
-using `git tag -v` (which uses gpg).
+Then it runs `git verify-tag --raw` to verify the tag and checks the signing
+fingerprint in GnuPG's `VALIDSIG` status.
 If the tag is valid, then repo will update its internal checkout to it.
 
 If the latest commit doesn't have a signed tag, repo will fall back to the
@@ -124,7 +124,8 @@ All development happens on the `main` branch and should generally be stable.
 Since the repo launcher defaults to tracking the `stable` branch, it is not
 normally updated until a new release is available.
 If something goes wrong with a new release, `stable` can be pointed back at an
-older release and clients will automatically downgrade.
+older release and clients will automatically downgrade, provided the older tag
+was signed with a key the clients accept.
 
 We don't have parallel release branches/series.
 Typically all tags are made against the `main` branch and then promoted to the
@@ -140,7 +141,9 @@ Typically we just tag the latest version of the `main` branch.
 
 ### Creating a signed tag
 
-Lets assume your keys live in a dedicated directory, e.g. `~/.gnupg/repo/`.
+`sign-tag.py` looks for the signing key in `~/.gnupg/repo/` by default.
+It signs the tag with the RSA-4096 subkey the launcher accepts and runs
+`git tag --verify` to check the signature.
 
 *** note
 If you need access to the official keys, check out the internal documentation
@@ -151,13 +154,10 @@ internal processes for accessing the restricted keys.
 
 ```sh
 # Pick the new version.
-$ t=v2.XX
+$ t=v3.XX
 
-# Create a new signed tag of the latest main branch.
-$ ./release/sign-tag.py $t origin/main
-
-# Verify the signed tag.
-$ git show $t
+# Sign and verify the latest commit on main.
+$ ./release/sign-tag.py "$t" origin/main
 ```
 
 ### Push the new release
