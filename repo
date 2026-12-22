@@ -127,10 +127,13 @@ REPO_REV = os.environ.get("REPO_REV") or "stable"
 BUG_URL = "https://issues.gerritcodereview.com/issues/new?component=1370071"
 
 # increment this whenever we make important changes to this script
-VERSION = (2, 75)
+VERSION = (2, 76)
 
 # increment this if the MAINTAINER_KEYS block is modified
 KEYRING_VERSION = (2, 3)
+
+# Only the RSA-4096 subkey in MAINTAINER_KEYS may sign release tags.
+TAG_SIGNING_KEY_FINGERPRINT = "A34A13BE8E76BFF46A0C022DA2E75A824AAB9624"
 
 # Each individual key entry is created by using:
 # gpg --armor --export keyid
@@ -1261,8 +1264,20 @@ def verify_rev(cwd, remote_ref, rev, quiet):
 
     env = os.environ.copy()
     _setenv("GNUPGHOME", _NormalizeGpgHomePath(gpg_dir), env)
-    run_git("tag", "-v", cur, cwd=cwd, env=env)
-    return "%s^0" % cur
+    tag = f"refs/tags/{cur}"
+    ret = run_git("verify-tag", "--raw", tag, cwd=cwd, env=env)
+
+    # VALIDSIG lists the signing key first, then optionally the primary key
+    # at the end. The primary key is shared by all the signing subkeys.
+    signers = re.findall(r"^\[GNUPG:\] VALIDSIG (\S+) ", ret.stderr, re.M)
+    if signers != [TAG_SIGNING_KEY_FINGERPRINT]:
+        print(
+            f"repo: error: tag '{cur}' must be signed by the RSA-4096 "
+            f"release key {TAG_SIGNING_KEY_FINGERPRINT}",
+            file=sys.stderr,
+        )
+        raise CloneFailure()
+    return f"{tag}^0"
 
 
 def _Checkout(cwd, remote_ref, rev, quiet):
