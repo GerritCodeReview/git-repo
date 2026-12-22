@@ -152,8 +152,8 @@ def main(argv):
     if opts.keys:
         print(f'Using custom keys to sign: {" ".join(opts.keys)}')
     else:
-        print("Using official Repo release keys to sign")
-        opts.keys = [util.KEYID_DSA, util.KEYID_RSA, util.KEYID_ECC]
+        print("Using official Repo release key to sign")
+        opts.keys = [util.KEYID_RSA]
         util.import_release_key(opts)
 
     version = get_version(opts)
