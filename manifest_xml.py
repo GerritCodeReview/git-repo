@@ -1190,9 +1190,9 @@ https://gerrit.googlesource.com/git-repo/+/HEAD/docs/manifest-format.md
 
     def GetManifestGroupsStr(self):
         """Returns the manifest group string that should be synced."""
-        return (
-            self.manifestProject.manifest_groups or self.GetDefaultGroupsStr()
-        )
+        mp = self.manifestProject
+        groups = mp.manifest_groups or self.GetDefaultGroupsStr()
+        return ",".join([groups] + mp.platform_arch_groups)
 
     def Unload(self):
         """Unload the manifest.

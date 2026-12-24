@@ -391,6 +391,21 @@ group "notdefault", it will not be automatically downloaded by repo.
 If the project has a parent element, the `name` and `path` here
 are the prefixed ones.
 
+Except in mirrors, repo automatically selects the groups `platform-<os>` and
+`platform-<os>-<arch>` for the host.  `<os>` is `linux`, `darwin`, or `windows`,
+and `<arch>` is the CPU architecture, e.g. `x86_64` or `arm64`.  Combine them
+with "notdefault" to sync a project only on matching hosts.  E.g.
+`groups="notdefault,platform-linux"` syncs a project on all Linux hosts, and
+`groups="notdefault,platform-linux-arm64"` only on arm64 ones.  Do not list both
+groups in the latter case, as `platform-linux` matches every Linux host.
+
+Use `repo init --platform` to select other platforms.  `--platform=linux`
+selects every Linux architecture, while `--platform=linux-arm64` selects only
+`platform-linux` and `platform-linux-arm64`.
+
+Older versions of repo do not select the `platform-<os>-<arch>` groups, so they
+skip projects that are only in those groups.
+
 Attribute `sync-c`: Set to true to only sync the given Git
 branch (specified in the `revision` attribute) rather than the
 whole ref space.

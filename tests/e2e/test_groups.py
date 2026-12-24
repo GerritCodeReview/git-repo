@@ -168,6 +168,137 @@ def test_platform_groups(
     assert set(client.list_projects()) == {"base"} | platforms
 
 
+def host_os_arch() -> str:
+    """The `<os>-<arch>` of the platform the test runs on."""
+    machine = platform.machine().lower()
+    arch = {"aarch64": "arm64", "amd64": "x86_64"}.get(machine, machine)
+    return f"{platform.system().lower()}-{arch}"
+
+
+def create_arch_projects(host: GitHost) -> Set[str]:
+    """Create one project per `platform-<os>-<arch>` group.
+
+    Returns:
+        The `<os>-<arch>` names, which are also the project paths.
+    """
+    names = {
+        f"{os_name}-{arch}"
+        for os_name in ("linux", "darwin", "windows")
+        for arch in ("x86_64", "arm64")
+    } | {host_os_arch()}
+    host.create_repo("platform/base", {"f": "base"})
+    for name in names:
+        host.create_repo(f"platform/{name}", {"f": name})
+    host.create_manifest(
+        manifest_xml(
+            '<project name="platform/base" path="base" />',
+            *(
+                f'<project name="platform/{name}" path="{name}" '
+                f'groups="notdefault,platform-{name}" />'
+                for name in sorted(names)
+            ),
+        )
+    )
+    return names
+
+
+@pytest.mark.parametrize(
+    "init_args,platforms",
+    [
+        # None means the platform the test runs on.
+        ([], None),
+        (["-g", "default,extra"], None),
+        (["--platform=none"], set()),
+        (["-p", "linux"], {"linux-x86_64", "linux-arm64"}),
+        (["-p", "linux-arm64"], {"linux-arm64"}),
+        (
+            ["--platform=all"],
+            {
+                "linux-x86_64",
+                "linux-arm64",
+                "darwin-x86_64",
+                "darwin-arm64",
+                "windows-x86_64",
+                "windows-arm64",
+            },
+        ),
+    ],
+)
+def test_platform_arch_groups(
+    host: GitHost,
+    client: RepoClient,
+    init_args: List[str],
+    platforms: Optional[Set[str]],
+) -> None:
+    """`platform-<os>-<arch>` groups follow the host CPU or `--platform`."""
+    create_arch_projects(host)
+    if platforms is None:
+        platforms = {host_os_arch()}
+
+    client.init(host.manifest_url, *init_args)
+    client.sync()
+
+    assert client.checkouts() == {"base"} | platforms
+    assert set(client.list_projects()) == {"base"} | platforms
+
+
+def test_platform_arch_includes_os_group(
+    host: GitHost, client: RepoClient
+) -> None:
+    """`--platform=<os>-<arch>` also selects the `platform-<os>` group."""
+    for name in ("common", "arm", "x86"):
+        host.create_repo(f"platform/{name}", {"f": name})
+    host.create_manifest(
+        manifest_xml(
+            '<project name="platform/common" path="common" '
+            'groups="notdefault,platform-linux" />',
+            '<project name="platform/arm" path="arm" '
+            'groups="notdefault,platform-linux-arm64" />',
+            '<project name="platform/x86" path="x86" '
+            'groups="notdefault,platform-linux-x86_64" />',
+        )
+    )
+
+    client.init(host.manifest_url, "--platform=linux-arm64")
+    client.sync()
+
+    assert client.checkouts() == {"common", "arm"}
+
+
+@pytest.mark.parametrize(
+    "init_args,platforms",
+    [
+        ([], set()),
+        (["--platform=linux"], {"linux-x86_64", "linux-arm64"}),
+    ],
+)
+def test_platform_arch_groups_mirror(
+    host: GitHost,
+    client: RepoClient,
+    init_args: List[str],
+    platforms: Set[str],
+) -> None:
+    """Mirrors don't select the host's groups, only requested ones."""
+    arch_projects = {f"platform/{x}" for x in create_arch_projects(host)}
+
+    client.init(host.manifest_url, "--mirror", *init_args)
+
+    selected = set(client.list_projects("--all").values())
+    assert "platform/base" in selected
+    assert selected & arch_projects == {f"platform/{x}" for x in platforms}
+
+
+@pytest.mark.parametrize("name", ["linux-bogus", "linux-", "arm64"])
+def test_invalid_platform(host: GitHost, client: RepoClient, name: str) -> None:
+    """Unknown platforms are rejected instead of selecting nothing."""
+    create_grouped_projects(host)
+
+    result = client.init(host.manifest_url, f"--platform={name}", check=False)
+
+    assert result.returncode != 0
+    assert f"invalid platform flag: {name}" in result.stderr
+
+
 def test_groups_with_superproject(host: GitHost, client: RepoClient) -> None:
     """Group selection applies on top of superproject pinning."""
     pins = {}

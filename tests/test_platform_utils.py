@@ -15,10 +15,29 @@
 """Unittests for the platform_utils.py module."""
 
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
 import platform_utils
+
+
+@pytest.mark.parametrize(
+    "machine,expected",
+    [
+        ("x86_64", "x86_64"),
+        ("AMD64", "x86_64"),
+        ("aarch64", "arm64"),
+        ("arm64", "arm64"),
+        ("ARM64", "arm64"),
+        ("riscv64", "riscv64"),
+        ("", ""),
+    ],
+)
+def test_host_arch(machine: str, expected: str) -> None:
+    """Check CPU names are normalized across OSes."""
+    with mock.patch("platform.machine", return_value=machine):
+        assert platform_utils.host_arch() == expected
 
 
 def test_remove_missing_ok(tmp_path: Path) -> None:

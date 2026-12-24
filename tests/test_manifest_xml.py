@@ -24,6 +24,7 @@ import pytest
 
 import error
 import manifest_xml
+import platform_utils
 
 
 # Invalid paths that we don't want in the filesystem.
@@ -765,10 +766,16 @@ class TestProjectElement:
             "all",
             "path:path",
         }
-        groupstr = "default,platform-" + platform.system().lower()
-        assert manifest.GetManifestGroupsStr() == groupstr
+        os_group = f"platform-{platform.system().lower()}"
+        arch_group = f"{os_group}-{platform_utils.host_arch()}"
+        assert (
+            manifest.GetManifestGroupsStr()
+            == f"default,{os_group},{arch_group}"
+        )
         groupstr = "g1,g2,g1"
         manifest.manifestProject.config.SetString("manifest.groups", groupstr)
+        assert manifest.GetManifestGroupsStr() == f"{groupstr},{arch_group}"
+        manifest.manifestProject.config.SetString("manifest.platform", "none")
         assert manifest.GetManifestGroupsStr() == groupstr
 
     def test_set_revision_id(self, repo_client: RepoClient) -> None:

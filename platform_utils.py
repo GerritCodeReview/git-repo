@@ -29,6 +29,16 @@ def isWindows():
     return platform.system() == "Windows"
 
 
+def host_arch() -> str:
+    """Returns the host CPU architecture, or "" if it can't be determined.
+
+    The same CPU is reported differently across OSes (e.g. "aarch64" on Linux
+    but "arm64" on macOS), so common names are normalized.
+    """
+    machine = platform.machine().lower()
+    return {"aarch64": "arm64", "amd64": "x86_64"}.get(machine, machine)
+
+
 if isWindows():
     import platform_utils_win32
 

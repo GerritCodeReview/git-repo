@@ -2030,6 +2030,41 @@ class ManifestPropertiesFetchedCorrectly(unittest.TestCase):
             fakeproj.config.SetString("manifest.platform", "auto")
             self.assertEqual(fakeproj.manifest_platform, "auto")
 
+    def test_platform_arch_groups(self) -> None:
+        """Test the arch groups selected by each --platform value."""
+        linux = ["platform-linux-x86_64", "platform-linux-arm64"]
+        every = [
+            f"platform-{os_name}-{arch}"
+            for os_name in ("linux", "darwin", "windows")
+            for arch in ("x86_64", "arm64")
+        ]
+        with utils_for_test.TempGitTree() as tempdir:
+            fakeproj = self.setUpManifest(tempdir)
+
+            for selected, expected in (
+                (None, ["platform-linux-arm64"]),
+                ("auto", ["platform-linux-arm64"]),
+                ("none", []),
+                ("all", every),
+                ("linux", linux),
+                ("darwin-arm64", ["platform-darwin-arm64"]),
+            ):
+                fakeproj.config.SetString("manifest.platform", selected)
+                with self.subTest(platform=selected), mock.patch(
+                    "platform.system", return_value="Linux"
+                ), mock.patch("platform.machine", return_value="aarch64"):
+                    self.assertEqual(fakeproj.platform_arch_groups, expected)
+
+            fakeproj.config.SetString("manifest.platform", "auto")
+            with mock.patch("platform.machine", return_value=""):
+                self.assertEqual(fakeproj.platform_arch_groups, [])
+
+            # Mirrors only get platforms that are explicitly requested.
+            fakeproj.config.SetBoolean("repo.mirror", True)
+            self.assertEqual(fakeproj.platform_arch_groups, [])
+            fakeproj.config.SetString("manifest.platform", "linux")
+            self.assertEqual(fakeproj.platform_arch_groups, linux)
+
     def test_smart_sync_branch_config(self) -> None:
         """Test branch-scoped smart sync branch getters and setters."""
         with utils_for_test.TempGitTree() as tempdir:

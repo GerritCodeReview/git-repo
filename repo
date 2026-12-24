@@ -310,7 +310,7 @@ def InitParser(parser: optparse.OptionParser) -> optparse.OptionParser:
         "--platform",
         default="auto",
         help="restrict manifest projects to ones with a specified "
-        "platform group [auto|all|none|linux|darwin|...]",
+        "platform group [auto|all|none|linux|linux-arm64|darwin|...]",
         metavar="PLATFORM",
     )
     group.add_option(

@@ -50,6 +50,14 @@ import wrapper
 
 logger = repo_logging.RepoLogger(__file__)
 
+# The platforms that `repo init --platform` accepts by name.
+_PLATFORM_OSES = ("linux", "darwin", "windows")
+_PLATFORM_OS_ARCHES = tuple(
+    f"{os_name}-{arch}"
+    for os_name in _PLATFORM_OSES
+    for arch in ("x86_64", "arm64")
+)
+
 
 class SyncNetworkHalfResult(NamedTuple):
     """Sync_NetworkHalf return value."""
@@ -6658,6 +6666,25 @@ class ManifestProject(MetaProject):
         """Return the name of the platform."""
         return platform.system().lower()
 
+    @property
+    def platform_arch_groups(self) -> List[str]:
+        """The `platform-<os>-<arch>` groups selected by `--platform`.
+
+        These are computed on demand rather than saved in manifest.groups so
+        that existing checkouts use them without rerunning `repo init`.
+        """
+        selected = self.manifest_platform or "auto"
+        if selected == "auto":
+            arch = platform_utils.host_arch()
+            if self.mirror or not arch:
+                return []
+            return [f"platform-{self._platform_name}-{arch}"]
+        return [
+            f"platform-{x}"
+            for x in _PLATFORM_OS_ARCHES
+            if selected in ("all", x, x.partition("-")[0])
+        ]
+
     def SyncWithPossibleInit(
         self,
         submanifest,
@@ -6963,15 +6990,16 @@ class ManifestProject(MetaProject):
                     self.PreSync()
 
         groups = re.split(r"[,\s]+", groups or "")
-        all_platforms = ["linux", "darwin", "windows"]
+        # Only the platform-<os> groups are saved.  See platform_arch_groups for
+        # the platform-<os>-<arch> ones.
         platformize = lambda x: "platform-" + x
         if platform == "auto":
             if not mirror and not self.mirror:
                 groups.append(platformize(self._platform_name))
         elif platform == "all":
-            groups.extend(map(platformize, all_platforms))
-        elif platform in all_platforms:
-            groups.append(platformize(platform))
+            groups.extend(map(platformize, _PLATFORM_OSES))
+        elif platform in _PLATFORM_OSES + _PLATFORM_OS_ARCHES:
+            groups.append(platformize(platform.partition("-")[0]))
         elif platform != "none":
             logger.error("fatal: invalid platform flag: %s", platform)
             return False
